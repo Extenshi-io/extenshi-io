@@ -31,10 +31,10 @@ downloads the CLI from the npm registry.
 - A built extension: a store zip, the `extenshi-packages.json` that
   `npx @extenshi/cli@latest package <dir> --browser chrome,edge,firefox`
   writes, or an unpacked build folder with `manifest.json` at its root.
-- For Chromium and Edge, Playwright in the project. It is not bundled with the
-  CLI, so ask before installing it:
-  `npm i -D playwright && npx playwright install chromium`
-  (`npx playwright install msedge` for Edge).
+- For Chromium and Edge, Playwright in the project, with the Chromium browser
+  (the Edge channel for Edge). It is not bundled with the CLI, so ask before
+  adding it, and follow Playwright's own install instructions:
+  https://playwright.dev/docs/intro and https://playwright.dev/docs/browsers.
 - For Firefox, only a Firefox binary on the usual install paths or in `PATH`
   (`--firefox-bin` or `FIREFOX_BIN` otherwise).
 

@@ -89,8 +89,9 @@ per browser) or ask the user to.
    <zip> --browser chromium` installs the package in a real browser and checks
    that every file the manifest names is present, the service worker starts and
    the popup, options and side-panel pages open without errors. It needs
-   Playwright in the project (`npm i -D playwright && npx playwright install
-   chromium`); `--browser firefox` needs only a Firefox binary. The
+   Playwright with its Chromium browser in the project (install instructions:
+   https://playwright.dev/docs/intro); `--browser firefox` needs only a Firefox
+   binary. The
    `extension-testing` skill covers this and scenario tests.
 8. **Prepare the store forms.**
    - **Privacy practices:** the store derives these questions from the manifest.

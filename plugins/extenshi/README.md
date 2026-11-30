@@ -77,8 +77,8 @@ needs a permission you grant on the sign-in page (`project.write`, `hosted.write
   a new publishable SDK key, and earlier keys keep working. No tool changes who
   can access your account, invites people or changes roles.
 
-The connector cannot scan or submit a package: those need files and store
-credentials on your machine and run through the CLI (see below).
+The connector cannot scan or submit a package: both work on files in your
+project and run through the CLI (see below).
 
 ## Install
 
