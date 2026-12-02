@@ -7,29 +7,29 @@ Firefox Add-ons, and Microsoft Edge Add-ons stores.
 All figures are **aggregate and anonymized** — counts and distributions across
 the public catalog, never per-user data.
 
-> **Snapshot:** 2026-11-01 · **Catalog size:** 418,267 extensions
+> **Snapshot:** 2026-12-02 · **Catalog size:** 441,300 extensions
 
 ## Headline numbers
 
 | Metric | Value |
 |---|---:|
-| Extensions tracked (Chrome + Firefox + Edge) | **418,267** |
-| On the current Manifest V3 format | 349,429 (83.5%) |
-| Still on legacy Manifest V2 | 67,949 (16.2%) |
-| Updated in the last year | 242,352 (57.9%) |
+| Extensions tracked (Chrome + Firefox + Edge) | **441,300** |
+| On the current Manifest V3 format | 371,654 (84.2%) |
+| Still on legacy Manifest V2 | 68,749 (15.6%) |
+| Updated in the last year | 254,766 (57.7%) |
 
 ## Store distribution
 
 | Store | Extensions | Share |
 |---|---:|---:|
-| Chrome Web Store | 285,418 | 68.2% |
-| Firefox Add-ons | 106,481 | 25.5% |
-| Edge Add-ons | 26,368 | 6.3% |
+| Chrome Web Store | 304,778 | 69.1% |
+| Firefox Add-ons | 107,398 | 24.3% |
+| Edge Add-ons | 29,124 | 6.6% |
 
 ```
-Chrome   ███████████████████████████░░░░░░░░░░░░░  68.2%
-Firefox  ██████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  25.5%
-Edge     ███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  6.3%
+Chrome   ████████████████████████████░░░░░░░░░░░░  69.1%
+Firefox  ██████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  24.3%
+Edge     ███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  6.6%
 ```
 
 Raw data: [`data/store-distribution.csv`](./data/store-distribution.csv)
