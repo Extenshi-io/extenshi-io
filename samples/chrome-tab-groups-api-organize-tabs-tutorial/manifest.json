@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Tab Corral",
+  "version": "1.0",
+  "description": "Corrals open tabs into named, color-coded groups by domain, and merges every window into one.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Tab Corral"
+  },
+  "permissions": [
+    "tabGroups",
+    "tabs",
+    "storage"
+  ]
+}

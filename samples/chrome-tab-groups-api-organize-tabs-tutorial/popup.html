@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+	<header>
+		<h1>Tab Corral</h1>
+		<p id="stats"></p>
+	</header>
+	<ul id="domains"></ul>
+	<p id="empty" hidden>No groupable tabs in this window.</p>
+	<div class="actions">
+		<button id="tidy" type="button">Tidy all</button>
+		<button id="merge" type="button">Merge windows</button>
+	</div>
+	<div class="actions">
+		<button id="save" type="button">Save groups</button>
+		<button id="restore" type="button">Restore groups</button>
+	</div>
+	<p id="status" role="status"></p>
+	<script src="popup.js"></script>
+</body>
+</html>
