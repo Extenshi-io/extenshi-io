@@ -3,7 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { deriveBuildMap, emptyBuildMapState } from '@extenshi/contracts'
+import { deriveBuildMap, emptyBuildMapState, setBuildRoute } from '@extenshi/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
 	MAP_CLIENT_HEADER,
@@ -370,6 +370,45 @@ describe('build map tools on the local server (phase 2)', { timeout: 30_000 }, (
 		const same = await project()
 		await runningMap(same, { version: '0.50.0', graph: me.graph })
 		expect(((await buildMapAgent(same, me).getMap()) as Record<string, unknown>).update).toBeUndefined()
+	})
+
+	it('proposes an answer for the author to save on the map, then reads what they did (phase 2g)', async () => {
+		const home = await project()
+		const agent = buildMapAgent(home)
+		await expect(
+			agent.reportStep(undefined, { step: 'pricing', agent: 'claude', answer: 'weekly' }),
+		).rejects.toThrow(/Choose one of: one-time, subscription, both\. \(bad_value\)/)
+		const proposed = (await agent.reportStep(undefined, {
+			step: 'browsers',
+			agent: 'claude',
+			answer: 'chrome,firefox',
+		})) as { proposed: string; cursor: string; next: string }
+		expect(proposed.proposed).toBe('chrome,firefox')
+		expect(proposed.next).toMatch(/counts once the author saves it/)
+		// Nobody answered yet: the read comes back when the time is up, with the question still open.
+		const idle = (await agent.getMap(undefined, { since: proposed.cursor, waitSeconds: 0.05 })) as {
+			author: { answered: boolean }
+			needsYou: { id: string; answer: string; proposed?: string }[]
+		}
+		expect(idle.author.answered).toBe(false)
+		// The author saves the stores on the map while the agent waits.
+		const waiting = agent.getMap(undefined, { since: proposed.cursor, waitSeconds: 5, step: 'browsers' })
+		await updateMapState(home, (state) =>
+			setBuildRoute(state, {
+				node: 'browsers',
+				how: 'self',
+				value: 'chrome,firefox',
+				at: new Date().toISOString(),
+			}),
+		)
+		const read = (await waiting) as {
+			author: { answered: boolean; cursor: string; answers: { node: string; value?: string }[] }
+			steps: Record<string, { status: string; answer?: string }>
+		}
+		expect(read.author.answered).toBe(true)
+		expect(read.author.answers).toMatchObject([{ node: 'browsers', value: 'chrome,firefox' }])
+		expect(read.steps.browsers).toMatchObject({ status: 'done', answer: 'chrome,firefox' })
+		expect(read.steps.amoAccount).toBeDefined()
 	})
 
 	it('registers the three tools only where the server has the author’s files', () => {

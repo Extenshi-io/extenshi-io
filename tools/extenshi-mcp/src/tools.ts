@@ -3174,16 +3174,40 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'(reviews: waiting, picked, or redo with what to change). skills lists the published agent skills with the ' +
 				'instructions for the steps not done yet (steps: step id → skill names; index: name → what it teaches and ' +
 				'the url of its SKILL.md): load a step’s skills before working on it. One map per project, shared by every agent and git ' +
-				'worktree. A step the owner answers in the bound Dojo project carries decide: the decisions page and the ' +
-				'proposed value; send the author there instead of asking again. While the author’s map runs, the answer ' +
+				'worktree. The idea, the surfaces, the stores and the pricing model are answered on the map itself, in a ' +
+				'project bound to Dojo too (answer: map; decide then only links the decision in Dojo). To continue after the ' +
+				'author answers, pass since (the cursor of an earlier read) and waitSeconds: the call returns as soon as the ' +
+				'author does something on the map, or when the time is up, with author {answered, cursor, answers}; step ' +
+				'narrows it to one step. While the author’s map runs, the answer ' +
 				'carries all project facts and the release the map runs (map); update, when present, says what to do ' +
 				'because the map draws older or newer steps than this server knows, or a newer release is out. Otherwise ' +
 				'facts is "files": the steps come from the project files on this computer, without scans, AI visibility ' +
 				'checks and Dojo release readiness, and offer (first in the answer) says how offering the map to the author ' +
 				'went {next, offered, declined, offers}, where offer.next is one sentence on the step that offer is at. ' +
 				'Free; local files only.',
-			parameters: z.object({ projectDir: projectDirParam }),
-			execute: async (args) => run(() => buildMap.getMap(args.projectDir)),
+			parameters: z.object({
+				projectDir: projectDirParam,
+				since: z
+					.string()
+					.datetime()
+					.optional()
+					.describe(
+						'Report what the author did on the map after this time: the cursor of an earlier get_build_map or report_build_step.',
+					),
+				waitSeconds: z
+					.number()
+					.min(1)
+					.max(50)
+					.optional()
+					.describe('Wait up to this long for the author to act on the map before answering.'),
+				step: stepParam
+					.optional()
+					.describe('With since or waitSeconds: only what the author did on this step.'),
+			}),
+			execute: async (args) => {
+				const { projectDir, ...wait } = args
+				return run(() => buildMap.getMap(projectDir, wait))
+			},
 		})
 		add({
 			name: 'show_build_map',
@@ -3207,7 +3231,10 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'answer lists the step’s todos (each task, whose it is, closed or not) and current, the task it is on now. ' +
 				'A step whose inputs are not done is refused while the author’s map runs. The author’s choice between variants is ' +
 				'not closed by `done`: pass `choice` (the variant id the author picked in the chat) or `redo` (what to change, ' +
-				'in the author’s words) to record the author’s answer. Never record a choice the author did not make. ' +
+				'in the author’s words) to record the author’s answer. Never record a choice the author did not make. For a ' +
+				'step the author answers on the map (idea, surfaces, browsers, pricing) pass `answer` to propose the value: ' +
+				'what they said in the chat, or your recommendation; the step shows it filled in and counts once the ' +
+				'author saves it there. ' +
 				'Free; writes .extenshi/build-map.json in the project.',
 			parameters: z.object({
 				projectDir: projectDirParam,
@@ -3258,6 +3285,14 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 					.min(1)
 					.optional()
 					.describe('The round the author answered (refused if another one is open).'),
+				answer: z
+					.string()
+					.min(1)
+					.max(4000)
+					.optional()
+					.describe(
+						'Propose the answer to a step the author answers on the map: idea (a text), surfaces or browsers (comma-separated ids), pricing (one-time, subscription or both).',
+					),
 			}),
 			execute: async (args) => {
 				const { projectDir, ...input } = args

@@ -458,7 +458,9 @@ const BUILD_MAP = {
 		step: 'npx @extenshi/cli@latest map step <step> start|progress|done|stop --agent <label>: an agent reports on a step; `done` closes the current task, and --file proof is hashed into the evidence journal. Refused while the inputs of the step are not done.',
 		review:
 			'npx @extenshi/cli@latest map review <step> --variant "<label>=<preview file>" (1–8, --image for thumbnails): offers the author variants to choose from on the map (iconConcepts, screenshots, listing) and prints the link to the step.',
-		wait: 'npx @extenshi/cli@latest map wait <step>: waits until the author picks a variant or asks for another round, then prints the answer (--json, --timeout).',
+		wait: 'npx @extenshi/cli@latest map wait [step]: waits until the author does something on the map (answers a step, marks a task, skips, switches a module, picks a variant or asks for another round), then prints it with the cursor to wait from next (--since, --json, --timeout). On the local MCP server: get_build_map with since and waitSeconds.',
+		answer:
+			'npx @extenshi/cli@latest map answer <step> <value>: proposes the answer to a step the author answers on the map (idea: a text; surfaces, browsers: comma-separated; pricing: one-time, subscription or both). The step shows it filled in and counts once the author saves it (report_build_step with answer).',
 		update:
 			'npx @extenshi/cli@latest map update: restarts the running map on that release when it is newer (newer steps or a later version); the page reloads by itself and the progress stays.',
 		choose:

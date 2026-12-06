@@ -26,6 +26,7 @@ import {
 	answerBuildReview,
 	BUILD_MAP_SKILL,
 	type BuildAsk,
+	type BuildAuthorAnswer,
 	type BuildEvidenceWhere,
 	type BuildMapState,
 	type BuildMapView,
@@ -36,12 +37,14 @@ import {
 	type BuildReview,
 	type BuildStepReport,
 	buildAsks,
+	buildAuthorAnswers,
 	buildModulesSummary,
 	buildNodeById,
 	buildReviewLocationValid,
 	buildSkillRef,
 	buildStepSkills,
 	openBuildReview,
+	proposeBuildAnswer,
 	reportBuildStep,
 	setBuildSetting,
 } from '@extenshi/contracts'
@@ -424,6 +427,8 @@ export function stepsOf(nodes: Record<string, BuildNodeView>) {
 						...(node.redo ? { redo: true } : {}),
 						...(node.basis ? { basis: node.basis } : {}),
 						...(node.decide ? { decide: node.decide } : {}),
+						...(node.proposed ? { proposed: node.proposed } : {}),
+						...(node.route === 'self' && node.value ? { answer: node.value } : {}),
 						...(node.waitsOn ? { waitsOn: node.waitsOn } : {}),
 					},
 				]
@@ -547,6 +552,76 @@ export async function waitForReview(
 		if (!review) throw new Error(`No review is open on "${node}": open one with the variants first.`)
 		if (review.status !== 'waiting' || Date.now() >= deadline || options.signal?.aborted)
 			return reviewAnswer(node, review)
+		await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, Math.max(0, deadline - Date.now()))))
+	}
+}
+
+/**
+ * Propose the answer to a step the author answers on the map (`manual.answer`:
+ * the idea, the surfaces, the stores, the pricing model): what they said in the
+ * chat, or a recommendation. The step waits on the author with the value filled
+ * in; `value: null` withdraws the proposal.
+ */
+export async function proposeAnswer(
+	home: string,
+	input: { node: string; value: string | null; agent: string; note?: string },
+): Promise<BuildMapState> {
+	return updateMapState(home, (current) =>
+		proposeBuildAnswer(current, { ...input, at: new Date().toISOString() }),
+	)
+}
+
+/** What the author did on the map while an agent waited, and where to wait from next. */
+export type AuthorWait = {
+	/** Whether the author did anything in the window. */
+	answered: boolean
+	/** Pass as `since` to the next wait: nothing before it is reported again. */
+	cursor: string
+	answers: BuildAuthorAnswer[]
+}
+
+/** The time of the newest entry in the map's log, or now: the `since` for a wait that starts here. */
+export function mapCursor(state: BuildMapState): string {
+	return state.log[0]?.t ?? new Date().toISOString()
+}
+
+/**
+ * Wait until the author does something on the map — answers a step, marks a
+ * task, skips, switches a module, picks a variant — reading the state file
+ * every `pollMs` (no map server needed). `node` narrows it to one step.
+ * `since`: report what happened after that time (a `cursor` from an earlier
+ * wait or read). Without it the wait starts now, except that with `node` the
+ * author's answer counts when it is the newest thing on that step: an author
+ * who answered before the agent began to wait is not missed. With `timeoutMs`,
+ * resolves with `answered: false` once that passes.
+ */
+export async function waitForAuthor(
+	home: string,
+	options: { node?: string; since?: string; timeoutMs?: number; pollMs?: number; signal?: AbortSignal } = {},
+): Promise<AuthorWait> {
+	const pollMs = options.pollMs ?? 1_000
+	const deadline = options.timeoutMs ? Date.now() + options.timeoutMs : Number.POSITIVE_INFINITY
+	if (options.node && !buildNodeById(options.node))
+		throw new Error(`There is no build step "${options.node}".`)
+	let since = options.since
+	for (;;) {
+		const read = await readMapState(home)
+		if (read.problem) throw new Error(`Cannot read the build map: ${read.problem}`)
+		const mine = (answer: BuildAuthorAnswer) => !options.node || answer.node === options.node
+		if (since === undefined) {
+			const newest = options.node ? read.state.log.find((entry) => entry.node === options.node) : undefined
+			if (newest?.who === 'you') {
+				const answers = buildAuthorAnswers(read.state).filter(
+					(answer) => mine(answer) && answer.t === newest.t,
+				)
+				if (answers.length) return { answered: true, cursor: newest.t, answers }
+			}
+			since = mapCursor(read.state)
+		}
+		const answers = buildAuthorAnswers(read.state, since).filter(mine)
+		if (answers.length) return { answered: true, cursor: answers[answers.length - 1].t, answers }
+		if (Date.now() >= deadline || options.signal?.aborted)
+			return { answered: false, cursor: since, answers: [] }
 		await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, Math.max(0, deadline - Date.now()))))
 	}
 }

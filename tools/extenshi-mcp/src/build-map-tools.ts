@@ -30,6 +30,7 @@ import path from 'node:path'
 import {
 	type BuildMapView,
 	type BuildReview,
+	BuildRouteError,
 	BuildSettingError,
 	BuildStepError,
 	buildNodeById,
@@ -37,12 +38,14 @@ import {
 } from '@extenshi/contracts'
 import {
 	answerReview,
+	mapCursor,
 	mapSkills,
 	mapUpdateNote,
 	modulesOf,
 	NEEDS_YOU_HOW,
 	needsYouOf,
 	openReview,
+	proposeAnswer,
 	reportStep,
 	reviewAnswer,
 	SKILLS_HOW,
@@ -53,6 +56,7 @@ import {
 	stepTasks,
 	stepUrl,
 	type VariantInput,
+	waitForAuthor,
 } from './build-map-agent.js'
 import { readFileFacts } from './build-map-files.js'
 import {
@@ -78,14 +82,19 @@ export type BuildStepInput = {
 	choice?: string
 	redo?: string
 	round?: number
+	/** Propose the answer to a step the author answers on the map. */
+	answer?: string
 }
+
+/** Reading the map as a wait for the author: what they did after `since`, for up to `waitSeconds`. */
+export type BuildMapWait = { since?: string; waitSeconds?: number; step?: string }
 
 export type BuildReviewInput = { step: string; agent: string; variants: VariantInput[] }
 
 export type BuildModuleInput = { module: string; value: 'on' | 'off' | 'auto'; agent: string; note?: string }
 
 export type BuildMapAgent = {
-	getMap(projectDir?: string): Promise<unknown>
+	getMap(projectDir?: string, wait?: BuildMapWait): Promise<unknown>
 	/** What the model gets back when the map is drawn in the chat: where it stands, and the step it opens. */
 	showMap(projectDir?: string, step?: string): Promise<unknown>
 	reportStep(projectDir: string | undefined, input: BuildStepInput): Promise<unknown>
@@ -102,7 +111,11 @@ const SNAPSHOT_WAIT_MS = 4_000
 
 /** A refusal reads as one sentence with its reason code; anything else passes through. */
 function refusal(error: unknown): never {
-	if (error instanceof BuildStepError || error instanceof BuildSettingError)
+	if (
+		error instanceof BuildStepError ||
+		error instanceof BuildSettingError ||
+		error instanceof BuildRouteError
+	)
 		throw new Error(`${error.message} (${error.code})`)
 	throw error
 }
@@ -157,7 +170,14 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 		for (;;) {
 			const running = await serverSnapshot(home, client)
 			const journal = (running?.snapshot.evidence ?? {}) as Record<string, { t?: string }[] | undefined>
-			if (!running || journal.features?.some((entry) => entry.t === at) || Date.now() >= until) return
+			const log = (running?.snapshot.log ?? []) as { t?: string }[]
+			if (
+				!running ||
+				journal.features?.some((entry) => entry.t === at) ||
+				log.some((entry) => entry.t === at) ||
+				Date.now() >= until
+			)
+				return
 			await new Promise((resolve) => setTimeout(resolve, 100))
 		}
 	}
@@ -165,7 +185,18 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 	const skewNote = (server: RunningServer | undefined) =>
 		server && client && mapSkew(server, client) ? mapUpdateNote(server, client) : undefined
 	return {
-		async getMap(projectDir) {
+		async getMap(projectDir, wait) {
+			// Asked to wait: first for the author, then for the running map to draw what they did.
+			if (wait && (wait.since !== undefined || wait.waitSeconds)) {
+				const { home } = await place(projectDir)
+				const author = await waitForAuthor(home, {
+					...(wait.step ? { node: wait.step } : {}),
+					...(wait.since !== undefined ? { since: wait.since } : {}),
+					timeoutMs: Math.max(1, Math.round((wait.waitSeconds ?? 0) * 1000)),
+				})
+				if (author.answered) await shows(home, author.cursor)
+				return { author, ...((await this.getMap(projectDir)) as object) }
+			}
 			const { home, running } = await place(projectDir)
 			if (running) {
 				const snapshot = running.snapshot as { view: BuildMapView; reviews?: Record<string, BuildReview> }
@@ -182,6 +213,7 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 					},
 					...(update ? { update } : {}),
 					facts: true,
+					cursor: (running.snapshot.log as { t?: string }[] | undefined)?.[0]?.t ?? new Date().toISOString(),
 					...summary(snapshot.view, snapshot.reviews ?? {}, running.url),
 					reviews: reviewsOf(snapshot.reviews ?? {}),
 					steps: stepsOf(snapshot.view.nodes),
@@ -198,6 +230,7 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 				offer: { ...(next ? { next } : {}), ...state },
 				home,
 				facts: 'files',
+				cursor: mapCursor(read.state),
 				note: NOT_RUNNING,
 				...summary(view, read.state.reviews),
 				reviews: reviewsOf(read.state.reviews),
@@ -244,6 +277,23 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 		async reportStep(projectDir, input) {
 			const { dir, home, running } = await place(projectDir)
 			const view = running?.snapshot.view
+			if (input.answer !== undefined) {
+				const state = await proposeAnswer(home, {
+					node: input.step,
+					value: input.answer,
+					agent: input.agent,
+					...(input.note ? { note: input.note } : {}),
+				}).catch(refusal)
+				const cursor = mapCursor(state)
+				const url = running ? stepUrl(running.url, input.step) : undefined
+				return {
+					step: input.step,
+					proposed: state.proposals?.[input.step]?.value,
+					...(url ? { url } : {}),
+					cursor,
+					next: `It counts once the author saves it on the map${url ? ` (${url})` : ' (show_build_map with this step, or `npx @extenshi/cli map`)'}. Then call get_build_map with step "${input.step}", since "${cursor}" and waitSeconds to read their answer.`,
+				}
+			}
 			if (input.choice !== undefined || input.redo !== undefined) {
 				const review = await answerReview(
 					home,

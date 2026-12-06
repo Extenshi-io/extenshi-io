@@ -1118,7 +1118,8 @@ function whyDone(id, v) {
 	if (v.status !== 'done') return '';
 	if (v.fact) return '<div class="why b-' + esc(v.basis || 'project') + '"><span class="basis">' + esc(v.local ? 'Checked by the map' : BASIS_LABEL[v.basis] || BASIS_LABEL.project) + '</span><p>' + esc(v.fact) + '</p>' + whereList(v.where) + '</div>';
 	var entry = journal(id).filter(function (e) { return !e.revoked && (v.route === 'self' ? e.route === 'self' : !e.route) && (e.basis === 'author' || e.basis === 'agent'); })[0];
-	if (entry) return '<div class="why b-' + esc(entry.basis) + '"><span class="basis">' + esc(BASIS_LABEL[entry.basis]) + (entry.basis === 'agent' && entry.who ? ' · ' + esc(entry.who) : '') + (entry.checked ? ' · checked' : '') + '</span><p>' + esc(entry.claim) + '</p>' + (entry.note ? '<p class="note">' + esc(entry.note) + '</p>' : '') + whereList(entry.where) + '</div>';
+	var answered = v.route === 'self' && byId[id].manual && byId[id].manual.answer;
+	if (entry) return '<div class="why b-' + esc(entry.basis) + '"><span class="basis">' + esc(answered ? 'Your answer' : BASIS_LABEL[entry.basis]) + (entry.basis === 'agent' && entry.who ? ' · ' + esc(entry.who) : '') + (entry.checked ? ' · checked' : '') + '</span><p>' + esc(entry.claim) + '</p>' + (entry.note ? '<p class="note">' + esc(entry.note) + '</p>' : '') + whereList(entry.where) + '</div>';
 	if (v.basis === 'agent') return '<div class="why unknown"><span class="basis">Agent report</span><p>' + esc(v.agent || 'An agent') + ' reported the step done without saying how it checked.</p></div>';
 	return '<div class="why unknown"><p>Done before the map kept a record of why.</p></div>';
 }
@@ -1164,9 +1165,14 @@ function renderPanel(id) {
 	var stored = routeOf(id);
 	if (n.credits && snap && snap.account && st !== 'inactive' && st !== 'done' && v.route !== 'skip' && !v.skippedBy) h += creditBox(n, writable);
 	var ownRoute = v.route === 'self' || Boolean(stored && stored.how === 'self');
-	// The owner answers this one in Dojo: lead there instead of asking again here.
-	if (v.decide && st !== 'done' && st !== 'inactive') h += decideBox(v.decide);
-	if (writable && n.manual && st !== 'inactive' && (st !== 'done' || ownRoute) && (ownRoute || selfOpen(n)) && !(v.decide && !ownRoute)) h += manualBox(id, n, v, busy);
+	// A step with its own answer is answered here, bound to Dojo or not; the Dojo page is a link beside it.
+	var answers = Boolean(n.manual && n.manual.answer);
+	// The surfaces and the stores stay open to the author's answer on an extension whose files already show some:
+	// the answer adds to them. A decision the owner made in Dojo is not reopened here.
+	var decided = v.basis === 'dojo' && (v.where || []).some(function (w) { return w.dojo && w.dojo.indexOf('decision ') === 0; });
+	var listed = answers && (n.manual.input === 'surfaces' || n.manual.input === 'browsers') && !decided;
+	if (v.decide && st !== 'done' && st !== 'inactive' && !(answers && writable)) h += decideBox(v.decide);
+	if (writable && n.manual && st !== 'inactive' && (st !== 'done' || ownRoute || listed) && (ownRoute || selfOpen(n)) && !(v.decide && !ownRoute && !answers)) h += manualBox(id, n, v, busy);
 	if (writable && n.skip && st !== 'inactive' && st !== 'done') h += skipBox(n, busy);
 	if (writable && st === 'done' && stored && stored.how === 'skip') h += '<div class="ask muted"><h4>You skipped this step</h4><p>The project files show it done anyway, so the skip has no effect.</p><button class="act ghost" data-route="null"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : 'Take the skip back') + '</button></div>';
 	if (id === 'ready' && snap && snap.view.byHand.length) h += '<div class="ask muted"><h4>To do in the store dashboards</h4>' + byHandList(snap.view.byHand) + '</div>';
@@ -1196,7 +1202,8 @@ function renderPanel(id) {
 		h += '<span class="hint">Kept in the project&#39;s map file. Never put passwords or keys here.</span>';
 		h += '<button class="act" data-confirm="1" data-task="' + v.taskIndex + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : 'Mark as done') + '</button></div>';
 	} else if (st === 'needs_you' && cur && onMap && !review) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4><p>The variants to choose from show up here when the agent offers them.</p></div>';
-	else if (st === 'needs_you' && cur && !(onMap && review) && !v.decide) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4><p>The agent is waiting for your answer in the chat.</p></div>';
+	else if (st === 'needs_you' && cur && answers && !writable) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4><p>Open this map on the computer with the project to answer here' + (v.proposed ? '. Proposed: <b>' + esc(answerWords(n, v.proposed.value)) + '</b>' : '') + '.</p></div>';
+	else if (st === 'needs_you' && cur && !(onMap && review) && !v.decide && !answers) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4><p>The agent is waiting for your answer in the chat.</p></div>';
 	else if (canUndo && failed) h += '<div class="ask muted"><p class="err">' + esc(failed) + '</p></div>';
 	if (snap && OPTIONS[n.review] && !isModules) {
 		var on = snap.view.settings[n.review];
@@ -1301,13 +1308,23 @@ function uploadParts(n) {
 	h += '<p><a href="' + esc(n.manual.dashboard) + '" target="_blank" rel="noopener noreferrer">Open the dashboard</a></p>';
 	return h;
 }
-function storesNow(id, v) {
+// The ticked stores or surfaces: what the author is ticking, what they saved, what an agent proposed, else what the map shows now.
+function listNow(id, v, group) {
 	var chosen = draft(id + '|stores');
 	if (chosen !== null) return chosen;
 	var given = givenValue(id, v);
 	if (given) return given;
-	var on = snap.view.settings.browsers;
-	return OPTIONS.browsers.filter(function (o) { return on[o[0]]; }).map(function (o) { return o[0]; }).join(',');
+	if (v.proposed) return v.proposed.value;
+	var on = snap.view.settings[group];
+	return OPTIONS[group].filter(function (o) { return on[o[0]]; }).map(function (o) { return o[0]; }).join(',');
+}
+// A stored answer in words: the labels of the option, the stores or the surfaces.
+function answerWords(n, value) {
+	var m = n.manual || {}, group = m.input === 'browsers' || m.input === 'surfaces' ? OPTIONS[m.input] : null;
+	if (m.input === 'choice') { var hit = (m.options || []).filter(function (o) { return o.value === value; })[0]; return hit ? hit.label : value; }
+	if (!group) return value;
+	var picked = ',' + value + ',';
+	return group.filter(function (o) { return picked.indexOf(',' + o[0] + ',') >= 0; }).map(function (o) { return o[1]; }).join(', ') || value;
 }
 // What the author gave: in the view, or in the stored route once the project files prove the step instead.
 function givenValue(id, v) {
@@ -1318,22 +1335,29 @@ function givenValue(id, v) {
 function manualBox(id, n, v, busy) {
 	var r = routeOf(id), m = n.manual, mine = v.route === 'self' || Boolean(r && r.how === 'self'), given = givenValue(id, v);
 	var h = '<div class="ask' + (mine ? ' muted' : '') + '">';
-	h += '<h4>' + esc(mine ? 'You did this yourself' : m.label) + '</h4>';
+	var offered = !mine && v.proposed ? v.proposed : null;
+	h += '<h4>' + esc(mine ? (m.answer ? 'Your answer' : 'You did this yourself') : m.label) + '</h4>';
 	if (mine && v.fact) h += '<p>The project files show it too.</p>';
+	if (offered) h += '<p><b>' + esc(offered.by) + '</b> proposes' + (m.input === 'text' ? ' the text below' : ': <b>' + esc(answerWords(n, offered.value)) + '</b>') + '. Save it, or change it first.</p>';
+	if (!mine && v.decide) h += '<p class="hint">' + (v.decide.proposed ? 'Proposed in Dojo: ' + esc(v.decide.proposed) + '. ' : '') + 'Answering here is enough for the map' + (v.decide.url ? '; release readiness in Dojo reads the decision <a href="' + esc(v.decide.url) + '" target="_blank" rel="noopener noreferrer">made there</a>' : '') + '.</p>';
 	if (!mine && m.dashboard) h += '<p>Upload it yourself, then mark it here.</p>' + uploadParts(n);
 	if (!mine && m.requirements && m.requirements.length) h += '<ul class="req">' + m.requirements.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>';
-	if (mine && given && m.input !== 'browsers') h += copyRow(given);
+	if (mine && given && (m.input === 'url' || m.input === 'text')) h += copyRow(given);
 	if (m.input === 'url' || m.input === 'text') {
 		var val = draft(id + '|value');
-		if (val === null) val = mine ? given : '';
+		if (val === null) val = mine ? given : offered ? offered.value : '';
 		h += m.input === 'url'
 			? '<input class="note" type="url" data-draft="' + id + '|value" maxlength="2048" placeholder="https://" value="' + esc(val) + '"' + (busy ? ' disabled' : '') + '>'
 			: '<textarea class="note" data-draft="' + id + '|value" maxlength="4000"' + (busy ? ' disabled' : '') + '>' + esc(val) + '</textarea>';
 		if (m.key) h += '<span class="hint">An agent writes it into src/extenshi.config.js as ' + esc(m.key) + '.</span>';
-	} else if (m.input === 'browsers') {
-		var stores = ',' + storesNow(id, v) + ',';
-		h += '<div class="picks">' + OPTIONS.browsers.map(function (o) { return '<label><input type="checkbox" data-draft="' + id + '|stores" value="' + o[0] + '"' + (stores.indexOf(',' + o[0] + ',') >= 0 ? ' checked' : '') + (busy ? ' disabled' : '') + '> ' + o[1] + '</label>'; }).join('') + '</div>';
-		if (snap.project && snap.project.projectId) h += '<span class="hint">This project is bound to Dojo: a decision there wins over the choice here.</span>';
+	} else if (m.input === 'choice') {
+		var one = draft(id + '|value');
+		if (one === null) one = mine ? given : offered ? offered.value : '';
+		h += '<div class="picks">' + (m.options || []).map(function (o) { return '<label><input type="radio" name="pick-' + id + '" data-draft="' + id + '|value" value="' + esc(o.value) + '"' + (one === o.value ? ' checked' : '') + (busy ? ' disabled' : '') + '> ' + esc(o.label) + (o.hint ? ' <span class="hint">' + esc(o.hint) + '</span>' : '') + '</label>'; }).join('') + '</div>';
+	} else if (m.input === 'browsers' || m.input === 'surfaces') {
+		var stores = ',' + listNow(id, v, m.input) + ',';
+		h += '<div class="picks">' + OPTIONS[m.input].map(function (o) { return '<label><input type="checkbox" data-draft="' + id + '|stores" value="' + o[0] + '"' + (stores.indexOf(',' + o[0] + ',') >= 0 ? ' checked' : '') + (busy ? ' disabled' : '') + '> ' + o[1] + '</label>'; }).join('') + '</div>';
+		if (m.input === 'browsers' && snap.project && snap.project.projectId) h += '<span class="hint">This project is bound to Dojo: a decision the owner made there wins over the choice here.</span>';
 	}
 	if (!mine || m.input !== 'mark') {
 		var rnote = draft(id + '|rnote') || '';
@@ -1563,8 +1587,8 @@ function sendRoute(id, how) {
 	if (pending || !snap) return;
 	var n = byId[id], v = nv(id), since = routeAt(id);
 	var body = { node: id, how: how, since: since };
-	if (how === 'self' && n.manual.input === 'browsers') body.value = storesNow(id, v);
-	else if (how === 'self' && n.manual.input !== 'mark') { var val = draft(id + '|value'); body.value = val === null ? givenValue(id, v) : val; }
+	if (how === 'self' && (n.manual.input === 'browsers' || n.manual.input === 'surfaces')) body.value = listNow(id, v, n.manual.input);
+	else if (how === 'self' && n.manual.input !== 'mark') { var val = draft(id + '|value'); body.value = val === null ? (givenValue(id, v) || (v.proposed ? v.proposed.value : '')) : val; }
 	var note = how === 'self' ? (draft(id + '|rnote') || '').trim() : '';
 	if (note) body.note = note;
 	pending = { node: id, route: true, since: since, saved: false };
