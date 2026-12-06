@@ -254,9 +254,11 @@ the author does, name none.
 - `map step <step> start` (`report_build_step` with `state: "start"`) answers
   with the skills of that step, so report the start first, then load them.
 - Load a skill before you work on the step. When your client has it installed
-  (this plugin ships every one of them), use that copy. Otherwise download the
-  `SKILL.md` at its `url` and follow it; saving it into your skills directory
-  (`.claude/skills/<name>/SKILL.md` in Claude Code) keeps it for later sessions.
+  (this plugin ships every one of them), use that copy. Otherwise read the
+  `SKILL.md` at its `url` (or with `get_skill`) for this session only. Do not
+  save a skill into the author's skills directory, and do not install a
+  plugin, a marketplace or a set of skills for them; if they want a skill
+  kept, give them the link and let them add it.
 - Subagents get the skill too: name it, or pass its `url`, in the brief of the
   subagent that takes the step.
 - A step that names no skill is done from its description and the tool behind

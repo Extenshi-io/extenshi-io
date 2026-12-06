@@ -76,8 +76,8 @@ permission, takes records up to 16 KiB, and belongs in the service worker.
 - **Isolate the UI.** Put injected interface in a shadow root so page styles do
   not leak in and the extension's do not leak out.
 - **Treat page content as untrusted.** Build nodes with `textContent` and DOM
-  methods, never `innerHTML` with page data. Do not pass page data to `eval` or
-  load code from a server: stores reject remotely hosted code.
+  methods, never `innerHTML` with page data. Do not turn page data into code, and
+  ship all code inside the package: stores reject code hosted elsewhere.
 - **Keep privileged work in the worker.** The script asks over the message bus;
   it holds no keys and no data it does not render.
 

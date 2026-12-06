@@ -171,6 +171,18 @@ opens a sign-in page for your Extenshi account.
 - **Commands run only with your go-ahead.** The skills tell Claude to explain each
   command and ask before running it.
 
+## What it leaves on your machine
+
+- **The plugin itself** has no hooks and no scripts. It does not change Claude's
+  settings, and it does not install other plugins, marketplaces or skills.
+  Removing the plugin removes everything it added to Claude.
+- **Files in your project** appear only from commands you approved: the build
+  map's state and scan records in the project's `.extenshi/` folder, packages,
+  reports, icons, `_locales` files and the source edits a skill makes for you.
+  They are ordinary project files; delete them when you no longer want them.
+- **The build map server** runs only after you say yes and stops by itself
+  after an idle hour.
+
 Applicable privacy policies: the
 [connector policy](https://mcp.extenshi.io/privacy) and the
 [Extenshi privacy policy](https://extenshi.io/privacy) (CLI data in section 3.14,

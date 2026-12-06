@@ -117,7 +117,7 @@ per scenario. Two commands help you start:
   writing `extenshi.tests.agent.json` from that inventory.
 
 Both files run as **not written by the author**: such scenarios need an
-`evidence` quote, cannot use `eval`, and refuse controls whose label looks
+`evidence` quote, cannot use script steps or `init`, and refuse controls whose label looks
 destructive (delete, pay, send). Show the scenarios to the user. The ones they
 accept are copied into their own `extenshi.tests.json`; do not copy them
 yourself without asking.

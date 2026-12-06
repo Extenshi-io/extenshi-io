@@ -63,8 +63,9 @@ shows what is left.
    prediction marks as a rejection.
 2. **Open every finding.** Read the code at the file and line and decide which
    it is:
-   - **Real:** fix the code. Typical fixes are removing remotely loaded code,
-     replacing `eval` and `innerHTML` with safe equivalents, narrowing a match
+   - **Real:** fix the code. Typical fixes are bundling code that was loaded from
+     a server, replacing string-to-code calls and `innerHTML` with safe
+     equivalents, narrowing a match
      pattern, dropping a `NOT USED` permission, updating or removing a bundled
      library with a known vulnerability.
    - **In a bundled library:** update the library, or replace it. Do not edit
