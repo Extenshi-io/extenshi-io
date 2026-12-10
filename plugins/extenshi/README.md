@@ -181,7 +181,8 @@ opens a sign-in page for your Extenshi account.
   reports, icons, `_locales` files and the source edits a skill makes for you.
   They are ordinary project files; delete them when you no longer want them.
 - **The build map server** runs only after you say yes and stops by itself
-  after an idle hour.
+  after a working day with nothing happening; an agent's next report starts
+  it again.
 
 Applicable privacy policies: the
 [connector policy](https://mcp.extenshi.io/privacy) and the

@@ -99,7 +99,7 @@ Check the record first, so a new session does not ask again:
 | What the record says | What to do |
 | --- | --- |
 | A map is running | Do not offer. Use its address and link steps (below). |
-| Accepted before, nothing running now | The author already said yes; the server stopped after an idle hour. Run `npx @extenshi/cli@latest map --no-open` when you next need the author and give the link. The old tab reconnects by itself. |
+| Accepted before, nothing running now | The author already said yes; the server stopped after a working day with nothing happening (it stays up while a review waits on the author or an agent runs a step). Your next `map step`, `review`, `choose`, `answer` or `set` starts it again and says so; `npx @extenshi/cli@latest map --no-open` does the same and returns once it is up. A write that answers `mapDown` was not checked against the map: start the map before you go on. The old tab reconnects by itself. |
 | Declined, `offers` is 1 | Do not offer now. Mention the map once more at the first visual choice (usually the icon). |
 | Declined, `offers` is 2 or more | Do not offer again. Work in chat. |
 | Never offered | Offer it now: in your first reply on an existing project, right after the idea step on a new one (below). |
@@ -188,7 +188,25 @@ whole history.
   ask them about the modules first. If there is no
   `step` command, the facts above are what the map shows.
 
-**Where things stand.** `npx @extenshi/cli@latest map status --json` reads the
+**A task with nothing to do.** When a task does not apply (the scan found
+nothing high or critical, so there is nothing to fix), close it as that:
+`map step <step> done --nothing "<what you looked at and what it showed>"`
+(`report_build_step` with `nothing`). The map shows it as no work done. Never
+close such a task with an ordinary `done`.
+
+**Before a step that spends or sends.** `map step <step> start` answers with
+`consent` on a step whose tool spends the author's credits or sends their files
+to Extenshi (`scan`, `fix`, `selfCheck`, research, icon concepts, screenshots
+pushed as evidence): `uploads`, `spends` with what is left, and `ask`. Tell the
+author both in one line and get their yes before you run the tool. One yes per
+step and working session; a yes for the scan is not a yes for icon generations.
+
+**Where things stand.** Every turn, read `npx @extenshi/cli@latest map status
+--brief`: a short JSON with `progress`, `needsYou`, `agentOwes`, `changed`,
+`running`, `next`, `update` and `cursor`. Add parts of the full status with
+`--fields steps,reviews` and one step's journal with `--evidence <step>`; read
+the full `--json` only when you need all of it.
+`npx @extenshi/cli@latest map status --json` reads the
 map without starting anything: `progress`, `needsYou` (the questions waiting on
 the author, see the first rule), `modules` (the optional modules), `running`,
 `next` (steps whose inputs are all done and that can run in parallel), `steps`
@@ -295,6 +313,43 @@ account gets free credits once.
   also mark the step done themselves (that opens once the free credits of its
   pool are spent) or skip it. Never mark it for them.
 
+### Done, but changed since
+
+A done step can fall behind the project. While the map runs it remembers what
+`scan`, `zip`, `ci` and `screenshots` were made from (the extension's files)
+and what `policy` and `declarations` were written for (permissions and hosts
+in the manifest). When those change, the step stays done and `map status
+--json` (`get_build_map`) lists it under `changed`. Do not keep your own list
+of stale steps; read this one before a release and after any larger change.
+
+For each flagged step, look at what changed. If the change touches the step,
+redo the work first: scan the new package, build the packages again, capture
+the screenshots, update the policy. Then take the flag off with
+`map step <step> keep --note "<what you redid, or why it still stands>"`
+(`report_build_step` with `state: "keep"`). Never keep a step only to clear
+the list, and tell the author which steps you kept and why.
+
+### When the map asks for an update
+
+`update` in the status says the map runs an older release than your CLI. Run
+`npx @extenshi/cli@latest map update` when you see it; do not postpone it for
+open questions. Everything in the map file stays: tasks closed, open review
+rounds and picks, proposed answers, steps the author did themselves or skipped,
+module switches, materials, the evidence journal. Only text the author is
+typing on the page and has not saved is lost with the reload, so tell them the
+page will reload. The command prints which steps appeared, went away, reopened
+or changed hands; pass that on to the author in one line.
+
+### Working in a git worktree
+
+The map lives in the main checkout and reads the project's files there. Run
+map commands from your worktree: files you name (`--file`, `--variant`,
+`--image`) are found in it and kept at the path they will have after the merge.
+On the local MCP server set `projectDir` to the worktree; a relative file that
+is not there is looked for in the other checkouts, and refused as ambiguous
+when several have it. Facts the map reads from the files (manifest, builds,
+icons) lag until your branch is merged; until then your reports are what shows.
+
 ## Handing steps to the author
 
 Some steps belong to the author: what the extension is and for whom, target
@@ -312,6 +367,18 @@ reach one:
    `map review iconConcepts --variant "Ruler=concepts/ruler.html" --image
    "Ruler=concepts/ruler.svg" --variant …` (1–8 variants; on the local MCP
    server, `request_build_review`). It prints the link to the step.
+   Screenshots go in as a set, not as a page you write: give the folder or
+   the `screenshots.json` from `extenshi screenshots` as the variant
+   (`--variant "Screenshots=store/screenshots"`), and the map draws the
+   gallery by locale. One variant is fine: the author approves it or says
+   what to change. A preview page of your own loads nothing but itself
+   (inline script and styles, images as `data:` only).
+   Closing your last task before the author's pick does not hand the step
+   over: the author has nothing to choose from until you offer the variants.
+   The answer to that `done` says so (`current.agentOwes`), the step shows as
+   waiting on the agent, and `map status --json` (`get_build_map`) lists it
+   under `agentOwes`, not under `needsYou`. Never report such a step to the
+   author as theirs; offer the variants, then send the link.
 3. Write one line in chat with that link and what is needed, for example
    `http://127.0.0.1:<port>/#node=iconConcepts`: "Three icon concepts are
    ready, pick one." Where `show_build_map` draws the map in the conversation,
@@ -350,6 +417,31 @@ reach one:
    in Dojo and settling the modules (`features`) are the author's, and nothing
    in the project proves them. The author marks them on
    the map with **Mark as done** (and can undo it); never mark them yourself.
+   The author decides there from what the step shows, so leave it for them
+   before you send the link: `map step <step> material --note "<in the
+   author's language: what you did, what to look at, your recommendation>"
+   --file <path> --url <https page>` (`report_build_step` with `materials`).
+   The step shows the note, opens the files (`.html`, `.md`, `.txt`, `.json`,
+   `.csv`, images; a file in your worktree opens before it is merged) and says
+   when one changed since you attached it. The files of the report that closed
+   your task before theirs show there by themselves. For `declarations`, write
+   the answers as a JSON list of `{ "category", "answer", "reason", "source" }`
+   (one entry per data type and certification, `source` being the file and
+   line the answer rests on) and attach it: the map draws it as a table. A
+   waiting step that still needs this says so in `needsYou` as `prepare`, and
+   `links` there are the pages the author needs (the store dashboard, the page
+   in Dojo): pass them on. A new `material` replaces the earlier one; run it
+   again when the files change. The note is the first thing on the step
+   whatever its status, so use it on any step to tell the author, in the
+   language they write in, what was done and what you recommend: the map's own
+   text is English.
+   When the author tells you in the chat that such a task is done ("the Chrome
+   account exists"), they need not open the map for it: `map confirm <step>
+   --from-chat --note "<their own words>"` (`report_build_step` with
+   `authorSaid`). The task closes on their word, drawn like their own mark with
+   your label as who wrote it down, and they can take it back on the map. Quote
+   them; never turn your own conclusion into their word. The modules are
+   excepted: the author confirms that set on the map.
    For the modules, go through the choice with the author first and switch what
    they decide on the map with `map set features.<module> on|off` (see
    "Modules"); the author can also press the switches there. Once marked,
@@ -398,5 +490,9 @@ skips the step on the map.
 - Start a second map, copy the state file, or edit it by hand.
 - Stop the map unless the author asks.
 - Decide an owner decision or approve a submission for the author.
+- Record with `map confirm --from-chat` anything the author did not say, or
+  paraphrase their words into a yes.
+- Run a step that spends credits or sends the package without the author's yes.
+- Close a task that had nothing to do as work done.
 - Pick a variant for the author, or record a pick they did not make.
 - Tell the author a step is done when the map does not show it as done.
