@@ -54,8 +54,8 @@ needs a permission you grant on the sign-in page (`project.write`, `hosted.write
   tools that includes the content you are saving: page text and images, manifest
   JSON and `_locales` messages (`import_manifest`), project metadata
   (`create_project`, `apply_project_patch`), survey and feedback form text and
-  translations (`update_uninstall_form`, `update_feedback_form`,
-  `set_page_translations`), license terms answers (`save_license_terms_draft`),
+  translations (`create_uninstall_form`, `create_feedback_form`,
+  `update_uninstall_form`, `update_feedback_form`, `set_page_translations`), license terms answers (`save_license_terms_draft`),
   and hashes and check results for a build (`record_project_evidence`). The
   connector has no access to your files, so Claude sends only what it puts into
   the call. `upsert_hosted_page` and `verify_hosted_artifact` make the server

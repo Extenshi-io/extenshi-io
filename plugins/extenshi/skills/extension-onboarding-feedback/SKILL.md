@@ -30,10 +30,16 @@ config: `get_project_state` returns `integration.file`, the content for
 those values. Never type a link from memory or build one from a guess: a page
 that does not exist yet has no link, and the fix is to create the page.
 
-The uninstall survey and the feedback form are created by the author in Dojo
+The uninstall survey and the feedback form are created in Dojo
 (https://dojo.extenshi.io/tools/uninstall-feedback and
-https://dojo.extenshi.io/tools/feedback-form). An agent reads, previews and
-changes an existing one.
+https://dojo.extenshi.io/tools/feedback-form) or by you, with
+`create_uninstall_form` and `create_feedback_form`: the same per-project limit
+as Dojo, a permanent link, and an entry in the owner's list of agent changes.
+Both take `dryRun: true` (what would be stored, and whether the limit is
+reached) and need an `idempotencyKey` to write. Neither asks for an email
+unless you send `askContact` with `confirmPrivacyChange: true`, which is right
+only once the privacy policy covers it. Never open the author's browser to
+create one.
 
 ## Welcome page (`onboarding`)
 
@@ -61,8 +67,9 @@ changes an existing one.
 
 ## Uninstall survey (`survey`)
 
-1. If `integration.unwired` lists the survey link, there is no survey yet. Ask
-   the author to create one in Dojo; hosting is free.
+1. If `integration.unwired` lists the survey link, there is no survey yet.
+   Create one with `create_uninstall_form` (hosting is free); `config` can
+   carry the reasons from step 3 straight away.
 2. Read it with `get_uninstall_form` and note its `updatedAt`.
 3. **Fit the reasons to the niche.** Use what users of similar extensions
    complain about (the `extension-market-research` skill collects it): it does
@@ -104,7 +111,8 @@ if (config.UNINSTALL_FORM_URL) {
 ## Feedback form (`feedbackForm`)
 
 1. If `integration.unwired` lists `FEEDBACK_FORM_URL`, there is no form. Offer
-   one to the author; they create it in Dojo.
+   one to the author; on a yes, create it with `create_feedback_form`, or they
+   create it in Dojo.
 2. Read it with `get_feedback_form`.
 3. Set the categories and follow-up questions with `update_feedback_form`: a
    bug, a site it does not work on, an idea, something else. Ask per category

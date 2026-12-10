@@ -413,8 +413,8 @@ reach one:
    `map choose <step> --redo "<their words>"` (`report_build_step` with
    `choice` or `redo`). Never pick for the author.
 6. Store accounts (`cwsAccount`, `amoAccount`, `edgeAccount`), confirming the
-   data declarations you prepared (`declarations`), creating the feedback form
-   in Dojo and settling the modules (`features`) are the author's, and nothing
+   data declarations you prepared (`declarations`), deciding on the feedback
+   form (`feedbackForm`) and settling the modules (`features`) are the author's, and nothing
    in the project proves them. The author marks them on
    the map with **Mark as done** (and can undo it); never mark them yourself.
    The author decides there from what the step shows, so leave it for them
@@ -453,9 +453,11 @@ reach one:
 **The feedback form** (module `feedback`, on by default until the author
 settles the modules) is a hosted page where
 people who still have the extension report a bug, a site it breaks on or an
-idea. Forms are created only in Dojo, so `feedbackForm` waits on the author.
-Say in one line what the form is for and link
-`https://dojo.extenshi.io/tools/feedback-form`. Once it exists, the generated
+idea. `feedbackForm` is the author's step: say in one line what the form is
+for, then either link `https://dojo.extenshi.io/tools/feedback-form` or, when
+the author asks you to, create it with `create_feedback_form` (`dryRun: true`
+first; a write needs an `idempotencyKey`). The author still marks the step on
+the map. Once the form exists, the generated
 config carries `FEEDBACK_FORM_URL` and `get_feedback_form` returns
 `openSnippet`; wiring that into Options and the popup is `feedbackLinks`, your
 step. An author with a form of their own (Google Forms, Tally) gives its link on
