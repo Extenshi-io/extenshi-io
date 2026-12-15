@@ -110,8 +110,9 @@ package with a key:
 
 [View the installable server on Glama](https://glama.ai/mcp/servers/Extenshi-io/extenshi-io)
 to check its evaluation status. To try the hosted connector without installing
-anything, [open `search_docs` in MCP Inspector](https://glama.ai/mcp/inspector?servers=%5B%7B%22authType%22%3A%22oauth%22%2C%22id%22%3A%22https%3A%2F%2Fmcp.extenshi.io%2Fmcp%22%2C%22name%22%3A%22Extenshi%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.extenshi.io%2Fmcp%22%7D%5D&tab=tools&tool=search_docs)
-and search for `manifest permissions`.
+anything, [open MCP Inspector](https://glama.ai/mcp/inspector?servers=%5B%7B%22authType%22%3A%22oauth%22%2C%22id%22%3A%22https%3A%2F%2Fmcp.extenshi.io%2Fmcp%22%2C%22name%22%3A%22Extenshi%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.extenshi.io%2Fmcp%22%7D%5D&tab=tools&tool=search_docs),
+sign in with your Extenshi account, and run `search_docs` with the query
+`manifest permissions`.
 
 ---
 
