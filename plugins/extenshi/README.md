@@ -76,6 +76,13 @@ needs a permission you grant on the sign-in page (`project.write`, `hosted.write
   uses to send evidence to a project; it is shown once. `rotate_pay_key` issues
   a new publishable SDK key, and earlier keys keep working. No tool changes who
   can access your account, invites people or changes roles.
+- **AI on Extenshi's side.** `update_privacy_policy_with_ai` has text written
+  by an AI model outside your conversation. An AI model that Extenshi's
+  server calls at a model provider drafts the privacy-policy proposal. The tool
+  takes only the project id, so the model works on the policy and project data
+  already stored on Extenshi, not on anything from your conversation. The result
+  is a proposal: nothing goes live until you publish it, and the tool's reply
+  says whether the AI step ran.
 
 The connector cannot scan or submit a package: both work on files in your
 project and run through the CLI (see below).
