@@ -93,6 +93,11 @@ Add the plugin from the Claude directory (Customize page in claude.ai or the des
 app); it is then also available in Claude Code. On first use of a catalog tool Claude
 opens a sign-in page for your Extenshi account.
 
+The plugin connects over HTTPS. For local Build Map tools or a smaller tool list,
+configure the [local MCP server](https://docs.extenshi.io/developers/mcp#local-tool-profiles)
+separately. For example, `--profiles=develop,security` selects project and security
+tools on that local connection. The plugin's hosted connection keeps its own permissions.
+
 ## Examples
 
 - "Find Manifest V3 extensions for tab management that ask for few permissions and
