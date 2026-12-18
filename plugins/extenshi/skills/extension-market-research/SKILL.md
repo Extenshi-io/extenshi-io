@@ -21,9 +21,9 @@ and cannot show revenue.
 
 - Ask for the idea in one sentence, the target browsers, and whether the user
   wants to build, position an existing extension, or pick between ideas.
-- Each lookup costs read credits (`search_extensions`, `get_extension`,
-  `get_reviews`, `market_overview`: 1 each). Check `get_credit_balance` first and
-  size the research to fit: one search per store, about five detail lookups.
+- Check `get_credit_balance` first. Show the planned cost. Budget one read per
+  search, extension detail or review page. A filtered `market_overview` uses
+  two reads and a catalog-wide overview uses three. Reuse earlier results.
 
 ## Workflow
 
@@ -57,6 +57,18 @@ and cannot show revenue.
    (from `market_overview` or `get_extension`). A leader that asks for broad
    access is a differentiation opening for a narrower extension; say so only
    when the feature set does not need that access.
+
+## Turn findings into testable tasks
+
+When local `plan_extension_mvp` is available, pass the idea, audience and
+selected `research.sourceId` values from earlier results in this process.
+It is free. Keep task hypotheses separate from observed review themes.
+Check the cited examples and sampling limits. Never infer a specific
+complaint from a rating. For ambiguous themes supply a task with a user
+job, a reproducible action and an observable expected outcome. If the
+author wants a proposal on Build Map, use `report_build_step` with the
+reviewed proposal on `idea`. Let the author edit and save the tasks before
+creating a project. No proposal counts as their consent.
 
 ## The pricing comparison
 

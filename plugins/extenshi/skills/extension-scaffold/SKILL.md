@@ -36,6 +36,14 @@ Decide this first, because the starter files replace same-named files.
   placeholder icons and `src/extenshi.config.js`. Call it once per target
   browser and keep the outputs separate. Keep `src/extenshi.config.js` as
   returned: the project recognises the repository by it.
+  For a versioned starter, filter `list_extension_templates` by `browser`,
+  `framework` (`vanilla`, `react-ts`, `vue-ts`) and `task` (`starter`,
+  `text-selection`, `ai-assistant`, `declarative-net-request`). Check the
+  project's saved surfaces first. Preview the same options with `projectId`
+  and `preview: true` on `get_project_scaffold`. Review the permissions and
+  match patterns. Omit `preview` for full files, use a fresh directory, and
+  follow `template.commands` to build and test `dist`. Without a task or
+  framework the original Dojo file set stays unchanged.
 - **An existing repository:** keep its code. Bind it and record its manifest
   instead:
 
