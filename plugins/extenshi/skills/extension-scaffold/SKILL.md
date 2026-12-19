@@ -42,8 +42,18 @@ Decide this first, because the starter files replace same-named files.
   project's saved surfaces first. Preview the same options with `projectId`
   and `preview: true` on `get_project_scaffold`. Review the permissions and
   match patterns. Omit `preview` for full files, use a fresh directory, and
-  follow `template.commands` to build and test `dist`. Without a task or
-  framework the original Dojo file set stays unchanged.
+  follow `template.commands` to build and test `dist`. With no task, framework or
+  modules the original Dojo file set stays unchanged.
+  Both tools accept optional `modules`. Pick only the features the author wants.
+  - `localization` adds source messages for translation with `extenshi localize`.
+    Review the English additions and rebuild after applying translations.
+  - `feedback` uses the project's HTTPS form. Check `configured` in the preview.
+    A missing form leaves the link disabled.
+  - `sync` requests `storage` to sync one layout setting via the browser.
+  - `subscription` bundles the offline Pay mock even on Vanilla JS. Use only
+    for testing. Remove the demo and `extenshi.starter.subscription` marker
+    before live integration. Never count the demo as payment evidence.
+  Feedback, sync and subscription need a popup or side panel.
 - **An existing repository:** keep its code. Bind it and record its manifest
   instead:
 
