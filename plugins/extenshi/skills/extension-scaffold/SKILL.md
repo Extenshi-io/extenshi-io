@@ -144,6 +144,14 @@ required. The author can switch samples, interact and reset in the window.
 Close it after use. The emulated APIs, selected text and storage cannot
 verify installed behavior. Never use this preview as Build Map evidence.
 
+MCP 0.73.0+ supports `mode: "gallery"` for local screenshots. **Save view**
+captures a changed page. To switch between emulation and a real installation,
+use CLI 0.84.0+ and pass `artifactPath` instead of `dir`. Choose the Chrome
+packages manifest or a ZIP with its expected `sha256`. The same verified
+bytes drive all views. **Run ZIP** requires the author to confirm the digest
+and network-capable launch locally. Switching away closes the temporary
+Chromium profile. Use `test_extension` separately for evidence.
+
 ## Prove it
 
 ```bash
