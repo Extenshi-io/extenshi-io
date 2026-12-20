@@ -133,6 +133,17 @@ After the icon set is rendered (the `extension-icon-design` skill exports it):
 - `action.default_icon`: the same files for the toolbar button.
 - Use the file names of the export; do not rename a size to another.
 
+## Try the interface with sample data
+
+With local MCP 0.72.0+ in `develop` or `all`, use `preview_extension` for
+a trusted unpacked build. Confirm that the author trusts the page scripts
+before supplying `trusted: true`. Set `dir` to the build directory, choose a
+declared `surface` (`popup`, `options` or `sidepanel`) and a `sample` (`article`,
+`product` or `empty`). A local Chrome or matching Chromium installation is
+required. The author can switch samples, interact and reset in the window.
+Close it after use. The emulated APIs, selected text and storage cannot
+verify installed behavior. Never use this preview as Build Map evidence.
+
 ## Prove it
 
 ```bash
