@@ -55,7 +55,7 @@ Decide this first, because the starter files replace same-named files.
     before live integration. Never count the demo as payment evidence.
   Feedback, sync and subscription need a popup or side panel.
 - **An existing repository:** keep its code and translations. To add modules
-  with local MCP 0.71.0+ in `develop` or `all`, call `plan_extension_modules`
+  when `plan_extension_modules` is among your tools, call it
   with the MV3 directory (`dir`), `browser` and `modules`. Add missing surfaces
   with `popup`, `options`, `sidepanel`, `content` (explicit site `matches`),
   `devtools` or `background`. For feedback, sync or subscription, select
@@ -135,7 +135,7 @@ After the icon set is rendered (the `extension-icon-design` skill exports it):
 
 ## Try the interface with sample data
 
-With local MCP 0.72.0+ in `develop` or `all`, use `preview_extension` for
+When `preview_extension` is among your tools, use it for
 a trusted unpacked build. Confirm that the author trusts the page scripts
 before supplying `trusted: true`. Set `dir` to the build directory, choose a
 declared `surface` (`popup`, `options` or `sidepanel`) and a `sample` (`article`,
@@ -144,7 +144,7 @@ required. The author can switch samples, interact and reset in the window.
 Close it after use. The emulated APIs, selected text and storage cannot
 verify installed behavior. Never use this preview as Build Map evidence.
 
-MCP 0.73.0+ supports `mode: "gallery"` for local screenshots. **Save view**
+Where the tool accepts it, `mode: "gallery"` takes local screenshots. **Save view**
 captures a changed page. To switch between emulation and a real installation,
 use CLI 0.84.0+ and pass `artifactPath` instead of `dir`. Choose the Chrome
 packages manifest or a ZIP with its expected `sha256`. The same verified

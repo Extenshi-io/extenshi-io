@@ -82,7 +82,7 @@ agents work on it and from whichever git worktree:
 
 Check the record first, so a new session does not ask again:
 
-- **With the local Extenshi MCP server (`@extenshi/mcp`)**, `get_project_state`
+- **With the local Extenshi MCP server**, `get_project_state`
   and `create_project` return `buildMap`: `running`, `url` while it runs,
   `offered`, `declined`, `offers` (how many times the author answered),
   `home` (the directory the map belongs to) and `next`, one sentence on what

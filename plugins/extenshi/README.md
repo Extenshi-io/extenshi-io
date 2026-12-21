@@ -78,7 +78,9 @@ needs a permission you grant on the sign-in page (`project.write`, `hosted.write
   can access your account, invites people or changes roles.
 - **AI on Extenshi's side.** `update_privacy_policy_with_ai` has text written
   by an AI model outside your conversation. An AI model that Extenshi's
-  server calls at a model provider drafts the privacy-policy proposal. The tool
+  server calls at a model provider drafts the privacy-policy proposal. The
+  provider is Alibaba Cloud (Qwen models); Z.ai (GLM models) is used when the
+  first is unavailable. The tool
   takes only the project id, so the model works on the policy and project data
   already stored on Extenshi, not on anything from your conversation. The result
   is a proposal: nothing goes live until you publish it, and the tool's reply
@@ -93,10 +95,10 @@ Add the plugin from the Claude directory (Customize page in claude.ai or the des
 app); it is then also available in Claude Code. On first use of a catalog tool Claude
 opens a sign-in page for your Extenshi account.
 
-The plugin connects over HTTPS. For local Build Map tools or a smaller tool list,
-configure the [local MCP server](https://docs.extenshi.io/developers/mcp#local-tool-profiles)
-separately. For example, `--profiles=develop,security` selects project and security
-tools on that local connection. The plugin's hosted connection keeps its own permissions.
+The plugin connects over HTTPS to the `extenshi` connector and adds no other
+server. Some skills name tools that the connector does not have, such as the
+Build Map tools and the local preview. The skills use those tools only when
+they are already available in your session.
 
 ## Examples
 
