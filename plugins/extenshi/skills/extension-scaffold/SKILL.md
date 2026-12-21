@@ -152,6 +152,14 @@ bytes drive all views. **Run ZIP** requires the author to confirm the digest
 and network-capable launch locally. Switching away closes the temporary
 Chromium profile. Use `test_extension` separately for evidence.
 
+MCP 0.74.0+ lets the author share selected screenshots from **Gallery →
+Share views** with an Extenshi developer key. Explain that anyone with the
+link can save images. Ask the author to inspect the selection and confirm
+the upload in the window. Never request the link or key in chat. Links
+expire in 1 hour, 24 hours or 7 days. **Load links** lists active previews
+for extension or revocation. Recipients can browse the captured screens
+without installing or running code.
+
 ## Prove it
 
 ```bash
