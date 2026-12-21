@@ -162,7 +162,13 @@ without installing or running code. In MCP 0.75.0+ the author can use
 **Load projects** to opt into a public landing button or attach an enabled
 feedback form. The server records the preview version. **Request a Build
 Map review** puts a separate link in Store screenshots, visible to map users
-and agents. Keep private links out of chat. Revoking closes all three links.
+and agents. Keep private links out of chat. Revoking closes all viewing links.
+
+With MCP 0.76.0+, **Submit for catalog review** is optional for projects
+linked to a listing the author has verified. Ask the author to check the
+listing ID and selected screenshots in the window. An independent administrator
+must approve the submission before visitors see it on the catalog card.
+Use **Load links** to see the decision. A replacement needs its own review.
 
 ## Prove it
 
