@@ -158,7 +158,11 @@ link can save images. Ask the author to inspect the selection and confirm
 the upload in the window. Never request the link or key in chat. Links
 expire in 1 hour, 24 hours or 7 days. **Load links** lists active previews
 for extension or revocation. Recipients can browse the captured screens
-without installing or running code.
+without installing or running code. In MCP 0.75.0+ the author can use
+**Load projects** to opt into a public landing button or attach an enabled
+feedback form. The server records the preview version. **Request a Build
+Map review** puts a separate link in Store screenshots, visible to map users
+and agents. Keep private links out of chat. Revoking closes all three links.
 
 ## Prove it
 
