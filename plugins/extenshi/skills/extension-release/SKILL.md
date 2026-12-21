@@ -199,6 +199,14 @@ that the same package passed the checks, and wait for the author's yes.
 - What waits on the author: an account, a dashboard form, an approval.
 - For a rejection: the store's reason, the cause found, the fix.
 
+## After publication
+
+Where available, run `monitor_release` for the project, store and observed version.
+Check the observation dates and sample sizes on each side. Separate listing-wide
+reviews from responses tagged with the version. Quote counts for uninstall surveys.
+A missing source gives no evidence. Reproduce a reported issue before calling it
+a regression. This read does not authorize changing rollout.
+
 ## Stay accurate
 
 - A successful upload is not a submission, and a submission is not a release.
