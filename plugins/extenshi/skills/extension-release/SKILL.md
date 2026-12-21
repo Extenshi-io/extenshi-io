@@ -207,6 +207,13 @@ reviews from responses tagged with the version. Quote counts for uninstall surve
 A missing source gives no evidence. Reproduce a reported issue before calling it
 a regression. This read does not authorize changing rollout.
 
+Review `complaints.signals` and skipped sources. After explicit permission, use
+`reproduce_release_regression` with the signal ID, reported store, versions and
+two trusted local builds. For ambiguous symptoms, review the source and supply
+one generated M4 draft. Only use an operator-approved control label. Report
+`regressed` only for a comparable pass followed by a measured failure.
+Subscriptions are a separate choice in Dojo. Never enable them from a report.
+
 ## Stay accurate
 
 - A successful upload is not a submission, and a submission is not a release.
