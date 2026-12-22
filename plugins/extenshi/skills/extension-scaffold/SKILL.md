@@ -152,23 +152,9 @@ bytes drive all views. **Run ZIP** requires the author to confirm the digest
 and network-capable launch locally. Switching away closes the temporary
 Chromium profile. Use `test_extension` separately for evidence.
 
-MCP 0.74.0+ lets the author share selected screenshots from **Gallery →
-Share views** with an Extenshi developer key. Explain that anyone with the
-link can save images. Ask the author to inspect the selection and confirm
-the upload in the window. Never request the link or key in chat. Links
-expire in 1 hour, 24 hours or 7 days. **Load links** lists active previews
-for extension or revocation. Recipients can browse the captured screens
-without installing or running code. In MCP 0.75.0+ the author can use
-**Load projects** to opt into a public landing button or attach an enabled
-feedback form. The server records the preview version. **Request a Build
-Map review** puts a separate link in Store screenshots, visible to map users
-and agents. Keep private links out of chat. Revoking closes all viewing links.
-
-With MCP 0.76.0+, **Submit for catalog review** is optional for projects
-linked to a listing the author has verified. Ask the author to check the
-listing ID and selected screenshots in the window. An independent administrator
-must approve the submission before visitors see it on the catalog card.
-Use **Load links** to see the decision. A replacement needs its own review.
+The gallery window has its own sharing controls. The author operates them
+and confirms each step in the window. Do not operate them for the author,
+and do not ask for anything they produce in chat.
 
 ## Prove it
 
