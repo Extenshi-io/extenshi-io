@@ -43,6 +43,7 @@ import {
 	setStoreListingSchema,
 	workspacePatchSchema,
 } from '@extenshi/contracts'
+import { manageChromeRollout, rolloutInput } from '@extenshi/publisher'
 import { type FastMCP, type FastMCPSessionAuth, type Tool, type ToolParameters, UserError } from 'fastmcp'
 import { z } from 'zod'
 import { zodToJsonSchema } from 'zod-to-json-schema'
@@ -50,6 +51,7 @@ import type { Bff } from './bff.js'
 import type { BuildMapSummary } from './build-map-summary.js'
 import type { BuildMapAgent } from './build-map-tools.js'
 import { BUILD_MAP_UI } from './build-map-ui.js'
+import { registerCustomHtmlTools } from './custom-html-tools.js'
 import { buildDevelopmentGuide, GUIDE_SECTIONS, type GuideTool } from './development-guide.js'
 import {
 	DEFAULT_EXCERPT_CHARS,
@@ -61,6 +63,7 @@ import {
 } from './docs.js'
 import { registerFeedbackFormTools } from './feedback-form-tools.js'
 import { renderIconWorkflow } from './icon-workflow.js'
+import { projectIdParam } from './input-fields.js'
 import { LANDING_LIMITS } from './landing-page.js'
 import { LANDING_READ_SHAPE, shapeLandingRead } from './landing-read.js'
 import {
@@ -72,9 +75,12 @@ import {
 import { hostedLandingNextSteps, landingFormFromArgs, renderGenerateLandingPage } from './landing-workflow.js'
 import { registerLicenseTermsTools } from './license-terms-tools.js'
 import { renderLocalizeWorkflow } from './localize-workflow.js'
+import { registerModuleTools } from './module-tools.js'
+import { type CatalogTool, mvpParameters, mvpResearch, type SampleRequest } from './mvp-research.js'
 import { PAY_OPERATIONS, paySchemas } from './pay.js'
 import { PinGuideKitError } from './pin-guide-kit.js'
 import { PIN_GUIDE_PARTS, renderPinGuide } from './pin-guide-tool.js'
+import { prepareInput, prepareStoreSubmission } from './prepare-submission.js'
 import { describePrivacyAiUpdate } from './privacy-ai-outcome.js'
 import {
 	checkInlineImage,
@@ -84,18 +90,19 @@ import {
 	type ProjectMediaMime,
 	readWorkspaceImage,
 } from './project-media.js'
+import { projectScaffold } from './project-scaffold.js'
 import {
 	amoCreateAllowed,
 	type PublishArgs,
 	PublishSetupError,
-	publishArtifact,
 	storeCredentialsFor,
 	validateStoreCredentials,
 } from './publish.js'
 import { checkPublishAccess } from './publish-access.js'
+import { reconcileInput, reconcileStoreSubmission } from './reconcile-submission.js'
 import { ScanError, scanArtifact } from './scan.js'
 import { describeStoreConstraints, validateSearchFilters } from './search-filters.js'
-import { canCaptureSessionTelemetry } from './session-telemetry.js'
+import { canCaptureSessionTelemetry, reportableSessionId } from './session-telemetry.js'
 import {
 	DEFAULT_MARKET_TOP_N,
 	MARKET_FACETS,
@@ -108,8 +115,13 @@ import {
 	shapeStoreRiskBatch,
 } from './shape.js'
 import { SKILL_NAMES, skillSummaries, skillText } from './skills.js'
+import { storeReleaseInput, storeReleaseStatus } from './store-release-status.js'
+import { publishArtifact } from './submission-approval.js'
 import { captureError, captureEvent, classifyError } from './telemetry.js'
+import { templateFilters } from './template-catalog.js'
 import { renderExtensionTemplates } from './templates.js'
+import { localTesting, registerTestingTools, type TestingDeps } from './testing-tools.js'
+import { explicitDevelop, skillAllowed, type ToolPolicy, toolAllowed } from './tool-profiles.js'
 import { registerUninstallFormTools } from './uninstall-form-tools.js'
 import { renderCatalogPayload } from './untrusted.js'
 import { knownUpdate } from './update-check.js'
@@ -231,7 +243,58 @@ const APPROVAL_GATED_PAY = new Set<string>([
 export function getServerInstructions(
 	capabilities: ReadonlySet<Capability>,
 	auth: McpAuth = 'api-key',
+	policy?: ToolPolicy,
 ): string {
+	const noShip = policy?.noShip
+		? ' Store submission and public build sharing are disabled on this connection.'
+		: ''
+	if (policy?.noShip || (policy?.profiles && !policy.profiles.has('all'))) {
+		const has = (name: string) => toolAllowed(name, policy)
+		const read = capabilities.has('read')
+		return (
+			[
+				`Extenshi browser-extension profiles: ${policy.profiles ? [...policy.profiles].join(', ') : 'default'}.`,
+				capabilities.has('docs') &&
+					'get_development_guide lists this connection’s tools. get_skill and search_docs are free.',
+				read &&
+					'connection_diagnostics checks account access and credits. Registration alone does not grant access.',
+				read &&
+					has('market_overview') &&
+					'search_extensions searches the catalog. get_reviews returns store reviews.',
+				read &&
+					auth !== 'oauth' &&
+					has('plan_extension_mvp') &&
+					'Use plan_extension_mvp with research.sourceId values from earlier reads to draft testable tasks for free.',
+				read &&
+					has('localize_workflow') &&
+					'localize_workflow covers translations. list_feedback_forms lists project feedback forms.',
+				read &&
+					auth !== 'oauth' &&
+					capabilities.has('publish') &&
+					has('get_store_release_status') &&
+					'Start with prepare_store_submission for a read-only release check. get_store_release_status separates submissions from publicly observed versions. Use monitor_release to compare observations around a public version.',
+				read &&
+					has('get_release_readiness') &&
+					'get_release_readiness checks project evidence for a release.',
+				read &&
+					has('get_security') &&
+					'get_risk_by_store_ids accepts 40 store IDs per read. get_security costs three reads.',
+				read &&
+					has('get_decisions') &&
+					'get_project_state describes the project. The author is offered a build map once when work begins (get_skill extension-build).',
+				read &&
+					has('list_pay_apps') &&
+					'Pay apps need pay.read or pay.write. Only public keys belong in extension code.',
+				read && has('get_approval') && (auth === 'oauth' ? CONNECTOR_APPROVAL_FACT : API_KEY_DIRECT_FACT),
+				capabilities.has('scan') && has('scan_extension') && 'scan_extension scans a local package.',
+				capabilities.has('publish') &&
+					has('publish_extension') &&
+					'publish_extension requires store credentials, access and one Dojo approval per store for dispatch.',
+			]
+				.filter(Boolean)
+				.join(' ') + noShip
+		)
+	}
 	const local = [
 		capabilities.has('scan') ? 'scan_extension' : null,
 		capabilities.has('publish') ? 'publish_extension' : null,
@@ -258,12 +321,21 @@ export type Capability = 'read' | 'docs' | 'scan' | 'publish'
  * fine — this is a structural supertype.
  */
 export interface ToolCallContext {
+	signal?: AbortSignal
 	session?: FastMCPSessionAuth
-	/** Stable transport ID; independent of the per-request auth object. */
+	/**
+	 * Transport ID, independent of the per-request auth object. Stable across a
+	 * connection on a server that keeps sessions; on a stateless one it is
+	 * whatever `Mcp-Session-Id` the caller sent, usually nothing.
+	 */
 	sessionId?: string
 }
 
 export interface ToolDeps {
+	/** Provided only by the local stdio host. */
+	testing?: TestingDeps
+	/** Optional narrowing of the transport's capabilities. */
+	policy?: ToolPolicy
 	/** Base URLs for the BFF (reads), scan backend, and docs site. */
 	cfg: { bffUrl: string; scanUrl: string; docsUrl: string }
 	/** Tool groups to register. */
@@ -451,13 +523,14 @@ export function isExpectedError(err: unknown, kind: string = classifyError(err))
 /**
  * Account identity comes from validated auth; connection identity comes from
  * FastMCP's server-owned transport, not the auth object refreshed on each POST.
- * Local stdio keeps captureEvent's per-install identity.
+ * Only a server-issued ID is reported (see reportableSessionId): a stateless
+ * server issues none. Local stdio keeps captureEvent's per-install identity.
  */
 function attribution(session: unknown, sessionId: unknown): { userId?: string; sessionId?: string } {
 	const s = session && typeof session === 'object' ? (session as Record<string, unknown>) : {}
 	return {
 		userId: typeof s.userId === 'string' && s.userId ? s.userId : undefined,
-		sessionId: typeof sessionId === 'string' && sessionId ? sessionId : undefined,
+		sessionId: reportableSessionId(sessionId),
 	}
 }
 
@@ -1245,8 +1318,9 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 	// Generic so each tool's Zod `parameters` infers its own `args` type (a
 	// non-generic wrapper would collapse Params to `never`).
 	function add<P extends ToolParameters>(tool: Tool<FastMCPSessionAuth, P>): void {
+		if (!toolAllowed(tool.name, deps.policy)) return
 		// Attach the directory-required annotations (title + read/write hint) from
-		// the central map; an explicit `tool.annotations` (none today) still wins.
+		// the central map; an explicit `tool.annotations` still wins.
 		const annotations = {
 			...TOOL_ANNOTATIONS[tool.name],
 			...tool.annotations,
@@ -1256,6 +1330,19 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		server.addTool(instrument({ ...tool, annotations, ...(parameters ? { parameters } : {}) }))
 		registeredTools.push({ name: tool.name, description: tool.description ?? '', annotations })
 	}
+	if (!oauth && deps.testing && explicitDevelop(deps.policy)) {
+		const canReadForms =
+			caps.has('read') &&
+			toolAllowed('list_feedback_responses', deps.policy) &&
+			toolAllowed('list_uninstall_responses', deps.policy)
+		registerModuleTools(add, deps.testing.cwd)
+		registerTestingTools(
+			add,
+			deps.testing,
+			canReadForms ? deps.getBff : undefined,
+			caps.has('read') ? deps.getBff : undefined,
+		)
+	}
 	// Per-call helpers bound to the injected deps.
 	const bff = (ctx: ToolCallContext): Bff => deps.getBff(ctx)
 	const requireApiKey = (ctx: ToolCallContext): string => {
@@ -1263,7 +1350,8 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		return deps.requireApiKey(ctx)
 	}
 	// The build map is read next to the BFF call and never fails or holds up a project answer.
-	const readBuildMap = deps.readBuildMap
+	const mapAllowed = toolAllowed('get_build_map', deps.policy)
+	const readBuildMap = mapAllowed ? deps.readBuildMap : undefined
 	const buildMapOf = (projectDir?: string): Promise<BuildMapSummary | typeof HOSTED_BUILD_MAP | undefined> =>
 		readBuildMap
 			? Promise.race([
@@ -1272,7 +1360,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 						setTimeout(() => resolve(undefined), BUILD_MAP_READ_MS).unref()
 					}),
 				])
-			: Promise.resolve(HOSTED_BUILD_MAP)
+			: Promise.resolve(mapAllowed ? HOSTED_BUILD_MAP : undefined)
 	const projectDirParam = z
 		.string()
 		.min(1)
@@ -1282,13 +1370,15 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'(default: the working directory). In a linked git worktree, buildMap describes the map of the main checkout, ' +
 				'which every agent and worktree of the project shares.',
 		)
-	const buildMapNote = readBuildMap
-		? ' On this local server the answer also carries `buildMap` {next, running, url (while running), offered, declined, offers, home} ' +
-			'for projectDir: the author’s build map (npx @extenshi/cli map), one per project for every agent and git worktree; ' +
-			'`next` is the step the offer of the map to the author is at, and buildMap comes first in the answer while it has one; ' +
-			'absent when the directory cannot be read.'
-		: ' The answer also carries `buildMap.note`: where the repository keeps the author’s answer to the build-map offer, ' +
-			'which this connection cannot read.'
+	const buildMapNote = !mapAllowed
+		? ''
+		: readBuildMap
+			? ' On this local server the answer also carries `buildMap` {next, running, url (while running), offered, declined, offers, home} ' +
+				'for projectDir: the author’s build map (npx @extenshi/cli map), one per project for every agent and git worktree; ' +
+				'`next` is the step the offer of the map to the author is at, and buildMap comes first in the answer while it has one; ' +
+				'absent when the directory cannot be read.'
+			: ' The answer also carries `buildMap.note`: where the repository keeps the author’s answer to the build-map offer, ' +
+				'which this connection cannot read.'
 
 	// ── Read tools (free; key/identity required) ───────────────────────────────
 	if (caps.has('read')) {
@@ -1446,6 +1536,163 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				}
 			},
 		})
+		if (!oauth && caps.has('publish')) {
+			add({
+				name: 'manage_store_rollout',
+				description:
+					'Inspect a submitted Chrome version or request one rollout step with a separate Dojo owner approval. Promote a staged version at its configured percentage or increase a live percentage. Use auto to propose one monitored increase. With approvalId auto waits for the server gate and dispatches once. Use monitor or stop with both IDs, or reconcile after interruption. Dispatch requires the original service account and developer key. Change visibility in the Developer Dashboard.',
+				parameters: rolloutInput,
+				annotations: {
+					title: 'Manage Chrome rollout',
+					readOnlyHint: false,
+					idempotentHint: false,
+					destructiveHint: true,
+					openWorldHint: true,
+				},
+				execute: async (args, context) => {
+					try {
+						const apiKey = deps.getApiKey?.(context)
+						if (!apiKey) throw new Error(missingKeyMessage)
+						return JSON.stringify(
+							await manageChromeRollout(
+								args,
+								bff(context),
+								async (chrome) =>
+									(await checkPublishAccess({ bffUrl: deps.cfg.bffUrl, apiKey, storeIds: { chrome } }))
+										.confirmed === true,
+								context.signal,
+							),
+						)
+					} catch (err) {
+						return readError(err, missingKeyMessage)
+					}
+				},
+			})
+			add({
+				name: 'reconcile_store_submission',
+				description:
+					'Check one interrupted local submission against the store with the original account. Requires a developer key. Records matching version or operation evidence in Extenshi. Never uploads, retries, or grants approval. Only a failed recorded Edge operation permits a fresh request.',
+				annotations: {
+					title: 'Reconcile store submission',
+					readOnlyHint: false,
+					idempotentHint: true,
+					destructiveHint: false,
+					openWorldHint: true,
+				},
+				parameters: reconcileInput,
+				execute: async (args, context) => {
+					try {
+						return JSON.stringify(await reconcileStoreSubmission(args, bff(context)))
+					} catch (err) {
+						return readError(err, missingKeyMessage)
+					}
+				},
+			})
+			add({
+				name: 'prepare_store_submission',
+				description:
+					'Check a project before store submission without uploading files or submitting anything. ' +
+					'Requires a developer key and local CLI 0.81.0+. Full release evidence requires a Pro project. ' +
+					'Compares each package with the latest release for its browser, listing and screenshot evidence, local materials and AMO sources. ' +
+					'Checks publishing access and matching local credentials with the stores. A readyForReview result still requires manual checks and separate owner authorization.',
+				annotations: {
+					title: 'Prepare store submission',
+					readOnlyHint: true,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				parameters: prepareInput,
+				execute: async (args, context) => {
+					try {
+						return renderCatalogPayload(
+							await prepareStoreSubmission(args, {
+								client: bff(context),
+								testing: deps.testing ?? localTesting(process.cwd()),
+								bffUrl: deps.cfg.bffUrl,
+								apiKey: deps.getApiKey?.(context) ?? null,
+							}),
+						)
+					} catch (err) {
+						return readError(err, missingKeyMessage)
+					}
+				},
+			})
+			add({
+				name: 'monitor_release',
+				description:
+					'Compare equal periods around the first public observation of one store version for your project. Defaults to the latest listing and seven days. Reports listing ratings and reviews, browser feedback, uninstall responses, recorded permission changes and scoped Collector events. Check complaints.signals for new or increased problems, version coverage and gaps. Verify with reproduce_release_regression on two local builds. Timing alone cannot establish cause. Read only, no rollout action or subscription.',
+				annotations: {
+					title: 'Monitor a release',
+					readOnlyHint: true,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				parameters: z
+					.object({
+						projectId: projectIdParam,
+						store: z.enum(['chrome', 'firefox', 'edge']).describe('Store to monitor for this project.'),
+						version: z
+							.string()
+							.trim()
+							.min(1)
+							.max(50)
+							.optional()
+							.describe('Exact public version. Defaults to the latest listing.'),
+						days: z
+							.number()
+							.int()
+							.min(1)
+							.max(30)
+							.optional()
+							.describe('Requested days per comparison window, 1 to 30. Defaults to 7.'),
+					})
+					.strict(),
+				execute: async (args, context) => {
+					try {
+						return JSON.stringify(await bff(context).monitorRelease(args))
+					} catch (err) {
+						return readError(err, missingKeyMessage)
+					}
+				},
+			})
+			add({
+				name: 'get_store_release_status',
+				description:
+					'Read release observations for your Chrome, Firefox and Edge listings with an Extenshi API key. ' +
+					'Compare the recorded package and author listing with the last public catalog observation, connected Chrome snapshots and up to five recent publish jobs. ' +
+					'Only localStores triggers direct store reads with local credentials. No upload, submission or refresh writes. ' +
+					'Null or unknown means no evidence. Check timestamps. An accepted submission or author status alone cannot confirm a public version.',
+				annotations: {
+					title: 'Get store release status',
+					readOnlyHint: true,
+					idempotentHint: true,
+					openWorldHint: true,
+				},
+				parameters: storeReleaseInput,
+				execute: async (args, context) => {
+					try {
+						const report = await bff(context).getStoreReleaseStatus({ projectId: args.projectId })
+						return JSON.stringify(await storeReleaseStatus(report, args))
+					} catch (err) {
+						return readError(err, missingKeyMessage)
+					}
+				},
+			})
+		}
+		add({
+			name: 'get_browser_matrix',
+			description:
+				'Read the project’s latest GitHub Actions browser matrix per family. Returns current audience-based major recommendations without install counts, matched API advisory IDs, planned and observed builds, age, coverage gaps, scenario changes, hashes and report links. Different run IDs identify separate attempts. A missing cell is untested. Requires project.read. No CI secrets are needed.',
+			annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+			parameters: z.object({ projectId: projectIdParam }).strict(),
+			execute: async (args, context) => {
+				try {
+					return JSON.stringify(await bff(context).getBrowserMatrix(args))
+				} catch (err) {
+					return readError(err, missingKeyMessage)
+				}
+			},
+		})
 		const reads = [
 			[
 				'get_project_workspace',
@@ -1474,7 +1721,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				description,
 				annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 				parameters: z.object({
-					projectId: z.string().uuid(),
+					projectId: projectIdParam,
 					browser: z
 						.enum(['chrome', 'firefox', 'edge'])
 						.optional()
@@ -1547,7 +1794,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			description:
 				'Create or rotate the per-project secret the extenshi-evidence-action uses to POST CI evidence (POST /projects/:id/evidence/ingest). The secret is returned only once; the action reads it from the repository GitHub Actions secret EXTENSHI_EVIDENCE_SECRET. Not idempotent: creating again invalidates the previous secret. Requires project.write.',
 			annotations: { readOnlyHint: false, idempotentHint: false, destructiveHint: true, openWorldHint: true },
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).createCiIngestSecret(args))
@@ -1561,9 +1808,17 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			description: `Register the project's homepage or support page URL (HTTPS only; the server fetches the public page and hashes the body, so the URL has to be publicly reachable). The registered homepage URL feeds HOMEPAGE_URL when the integration config file is regenerated. Requires hosted.write. API reference: ${HOSTED_PAGES_DOCS}`,
 			annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: true },
 			parameters: z.object({
-				projectId: z.string().uuid(),
-				kind: z.enum(['homepage', 'support']),
-				url: z.string().url().max(2000),
+				projectId: projectIdParam,
+				kind: z
+					.enum(['homepage', 'support'])
+					.describe('Page to register for the project, either its homepage or support page.'),
+				url: z
+					.string()
+					.url()
+					.max(2000)
+					.describe(
+						'Public HTTPS URL of the selected page. The server fetches the page to record its content hash.',
+					),
 			}),
 			execute: async (args, context) => {
 				try {
@@ -1578,8 +1833,10 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			description: `Verify a hosted page actually serves what its record says: re-fetches and compares content. kind=homepage|support compares against the registered body hash (verified | changed | unreachable); kind=privacy checks the published policy version's HTML is what the public page really serves. Requires hosted.write. API reference: ${HOSTED_PAGES_DOCS}`,
 			annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: true },
 			parameters: z.object({
-				projectId: z.string().uuid(),
-				kind: z.enum(['homepage', 'support', 'privacy']),
+				projectId: projectIdParam,
+				kind: z
+					.enum(['homepage', 'support', 'privacy'])
+					.describe('Published page to recheck against its recorded content or policy version.'),
 			}),
 			execute: async (args, context) => {
 				try {
@@ -1594,8 +1851,10 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			description: `Remove the project's registered homepage or support page — for a project moving off a URL or a mis-registered address. The public page itself keeps working; only the project record is forgotten. Requires hosted.write. API reference: ${HOSTED_PAGES_DOCS}`,
 			annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: true, openWorldHint: true },
 			parameters: z.object({
-				projectId: z.string().uuid(),
-				kind: z.enum(['homepage', 'support']),
+				projectId: projectIdParam,
+				kind: z
+					.enum(['homepage', 'support'])
+					.describe('Page registration to remove, either homepage or support.'),
 			}),
 			execute: async (args, context) => {
 				try {
@@ -1625,7 +1884,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'the form has no locales.<tag> page for. Requires hosted.write. ' +
 				`API reference: ${HOSTED_PAGES_DOCS}`,
 			parameters: z.object({
-				projectId: z.string().uuid(),
+				projectId: projectIdParam,
 				registerAsHomepage: z
 					.boolean()
 					.optional()
@@ -1656,7 +1915,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'summary (locales, sections, links, logo, size of each field); view "full" returns the form, ' +
 				'narrowed by fields and locales when given.',
 			parameters: z.object({
-				projectId: z.string().uuid(),
+				projectId: projectIdParam,
 				...LANDING_READ_SHAPE,
 			}),
 			execute: async ({ projectId, ...options }, context) => {
@@ -1673,7 +1932,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'Take the hosted landing page offline (it answers 404). The public code and version history are ' +
 				'kept, so publishing again restores the same URL. A homepage registration that points at this ' +
 				`page is removed with it. Requires hosted.write. API reference: ${HOSTED_PAGES_DOCS}`,
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).unpublishLandingPage(args))
@@ -1698,7 +1957,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'appear in todos instead. storeUrls overrides them for a store; accentColor sets the brand colour ' +
 				'(the server cannot see your Pay SDK theme). Requires project.read.',
 			parameters: z.object({
-				projectId: z.string().uuid(),
+				projectId: projectIdParam,
 				storeUrls: z
 					.object({
 						chrome: z.string().url().max(2000).optional(),
@@ -1733,7 +1992,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'problem says what to change. `html` is byte-for-byte the page publish would serve. ' +
 				'Requires project.read.',
 			parameters: z.object({
-				projectId: z.string().uuid(),
+				projectId: projectIdParam,
 				locale: z
 					.string()
 					.max(35)
@@ -1762,7 +2021,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'Version history of the hosted landing page, newest first: versionNumber, createdAt, contentHash, ' +
 				'reason (publish | rollback | domain — a canonical switch after the custom domain changed), ' +
 				'restoredFromVersion, schemaVersion, locales and which one is live. Requires project.read.',
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).listLandingVersions(args))
@@ -1778,9 +2037,16 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				"is published as a NEW version, re-rendered with today's URL and Pay offer prices. Returns the " +
 				'same JSON as publish_landing_page. Requires hosted.write.',
 			parameters: z.object({
-				projectId: z.string().uuid(),
-				versionNumber: z.number().int().min(1),
-				registerAsHomepage: z.boolean().optional(),
+				projectId: projectIdParam,
+				versionNumber: z
+					.number()
+					.int()
+					.min(1)
+					.describe('Published version number to restore, from list_landing_page_versions.'),
+				registerAsHomepage: z
+					.boolean()
+					.optional()
+					.describe('Whether the restored page becomes the project homepage.'),
 			}),
 			execute: async (args, context) => {
 				try {
@@ -1797,7 +2063,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				"The project's custom domain: hostname, status (PENDING → VERIFIED → ACTIVE; FAILED; SUSPENDED when " +
 				'the TXT record disappeared), the exact DNS records to set, whether HTTPS for custom domains is ' +
 				'enabled on the platform (edgeConfigured) and the next step. Only ACTIVE is served. Requires project.read.',
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).getCustomDomain(args))
@@ -1815,7 +2081,13 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'token that stays in place (it is re-checked). Nothing is served until verify_custom_domain confirms the token and the ' +
 				'HTTPS certificate is issued; then the homepage is served at the domain root, its canonical and ' +
 				'HOMEPAGE_URL switch to it. Replacing the hostname starts over. Requires hosted.write.',
-			parameters: z.object({ projectId: z.string().uuid(), hostname: z.string().max(253) }),
+			parameters: z.object({
+				projectId: projectIdParam,
+				hostname: z
+					.string()
+					.max(253)
+					.describe('Hostname for hosted project pages without a scheme or path, e.g. www.example.com.'),
+			}),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).setCustomDomain(args))
@@ -1832,7 +2104,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'is republished with the new canonical and HOMEPAGE_URL moves to https://{hostname}/ (the ' +
 				'integration file in get_project_state follows). Safe to call repeatedly; DNS changes can take ' +
 				'minutes. The platform also re-checks every 6 hours. Requires hosted.write.',
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).verifyCustomDomain(args))
@@ -1847,7 +2119,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'Remove the custom domain: it stops being served, the certificate is released, and the landing ' +
 				'canonical and HOMEPAGE_URL move back to page.extenshi.io/{code}. Remove the DNS records afterwards. ' +
 				'Requires hosted.write.',
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).removeCustomDomain(args))
@@ -1864,7 +2136,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'tool in the cabinet; `draftProblems` lists why it cannot be published as it is. The page shows store and optional sideload steps for Chrome, Firefox and Edge in the ' +
 				'visitor’s browser language (en, es, pt-BR, fr, de, it, ru, ja, ko, zh-CN, ar), the visitor’s own ' +
 				'browser first. Free. Requires project.read.',
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).getInstructionsPage(args))
@@ -1886,7 +2158,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'followUps names the languages whose features translation is missing or outdated. Free. ' +
 				'Requires hosted.write.',
 			parameters: z.object({
-				projectId: z.string().uuid(),
+				projectId: projectIdParam,
 				input: z
 					.object({
 						extensionName: z.string().max(120),
@@ -1901,7 +2173,8 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 						includeSideload: z.boolean().optional(),
 						supportUrl: z.string().max(2048).optional().describe('https:// URL or an email address.'),
 					})
-					.optional(),
+					.optional()
+					.describe('Extension details, store links and page settings for the installation instructions.'),
 			}),
 			execute: async (args, context) => {
 				try {
@@ -1916,7 +2189,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			description:
 				'Take the hosted install instructions offline. The code and URL are kept, so publishing again ' +
 				'restores the same URL. Requires hosted.write.',
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(
@@ -1941,7 +2214,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'when the project offers it, otherwise in defaultLocale; an untranslated or outdated field shows ' +
 				'its original. Uninstall survey and feedback form text itself is changed with update_uninstall_form / ' +
 				'update_feedback_form. Requires project.read.',
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).getPageTranslations(args))
@@ -1962,11 +2235,17 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'and product names are kept as written. Returns the page’s updated translation status. Requires ' +
 				'hosted.write.',
 			parameters: z.object({
-				projectId: z.string().uuid(),
-				surface: z.enum(['uninstall', 'welcome', 'instructions', 'feedback']),
+				projectId: projectIdParam,
+				surface: z
+					.enum(['uninstall', 'welcome', 'instructions', 'feedback'])
+					.describe('Which project page or form the translated fields belong to.'),
 				publicCode: z.string().max(40).describe('The page code, from get_page_translations.'),
 				locale: z.string().max(35).describe('BCP 47 tag or the _locales spelling (de, pt-BR, pt_BR).'),
-				translations: z.record(z.string().max(80), z.string().max(2000)),
+				translations: z
+					.record(z.string().max(80), z.string().max(2000))
+					.describe(
+						'Translated text keyed by field paths from get_page_translations. An empty string removes a translation.',
+					),
 				proposedBy: z.string().max(120).optional().describe('Your agent/tool name, shown to the owner.'),
 			}),
 			execute: async (args, context) => {
@@ -1995,7 +2274,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'shown in English. Returns {defaultLocale: "en", locales, fields, status per language, ' +
 				'translations, urls}. Languages are the project’s (manifest translations + targetLocales). ' +
 				'Requires a published document; privacy_policy needs project.read, license_terms pay.read.',
-			parameters: z.object({ projectId: z.string().uuid(), document: legalDocument }),
+			parameters: z.object({ projectId: projectIdParam, document: legalDocument }),
 			execute: async ({ projectId, document }, context) => {
 				try {
 					const client = bff(context)
@@ -2025,10 +2304,14 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 					: ' With this connection’s API key a save goes live at once on the translated page, without the ' +
 						'owner’s approval; only the hosted connector (OAuth) stores it as a proposal.'),
 			parameters: z.object({
-				projectId: z.string().uuid(),
+				projectId: projectIdParam,
 				document: legalDocument,
 				locale: z.string().max(35).describe('BCP 47 tag or the _locales spelling (de, pt-BR, pt_BR).'),
-				translations: z.record(z.string().max(300), z.string().max(16000)),
+				translations: z
+					.record(z.string().max(300), z.string().max(16000))
+					.describe(
+						'Translated legal text keyed by field paths from get_legal_translations. An empty string removes a translation.',
+					),
 				sources: z
 					.record(z.string().max(300), z.string().max(64000))
 					.optional()
@@ -2053,10 +2336,12 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		registerLicenseTermsTools(add, bff, (err) => readError(err, missingKeyMessage), { oauth })
 		// list/get/update/preview_uninstall_form + find_brand_mentions (project.read / hosted.write).
 		registerUninstallFormTools(add, bff, (err) => readError(err, missingKeyMessage))
-		// list/get/update/preview_feedback_form + list_feedback_responses (project.read / hosted.write).
+		// list/get/create/update/preview_feedback_form + list_feedback_responses (project.read / hosted.write).
 		registerFeedbackFormTools(add, bff, (err) => readError(err, missingKeyMessage))
 		// A local filesystem exists only where local artifacts do (stdio).
 		const localFiles = caps.has('scan')
+		// Custom HTML takes a developer key and a workspace file, so the hosted connector never lists it.
+		if (!oauth && localFiles) registerCustomHtmlTools(add, bff, (err) => readError(err, missingKeyMessage))
 		add({
 			name: 'upload_project_media',
 			description:
@@ -2074,7 +2359,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'width, height, strippedBytes, deduplicated, quota}. Requires hosted.write. ' +
 				`CLI: extenshi media upload <file> --project <id>. API reference: ${HOSTED_PAGES_DOCS}`,
 			parameters: z.object({
-				projectId: z.string().uuid(),
+				projectId: projectIdParam,
 				filePath: z
 					.string()
 					.min(1)
@@ -2124,7 +2409,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			description:
 				'List the project registered hosted pages (homepage/support) with their verification status, content hash and last check time.',
 			annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-			parameters: z.object({ projectId: z.string().uuid() }),
+			parameters: z.object({ projectId: projectIdParam }),
 			execute: async (args, context) => {
 				try {
 					return JSON.stringify(await bff(context).listHostedPages(args))
@@ -2136,7 +2421,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		add({
 			name: 'record_project_evidence',
 			description:
-				'Record test/scan/listing/privacy/payment evidence metadata bound to a browser, artifact hash and input hash. Source is local or agent; CI evidence is written only by the verified ingest endpoint. Attachment files upload via the CLI (extenshi evidence push --attach); this tool records metadata only. Requires evidence.write OAuth scope.' +
+				'Sending metadata to Dojo requires author consent. Smoke is installed evidence. Browser matrix results stay separate from unit tests. Record test/scan/listing/privacy/payment evidence metadata bound to a browser, artifact hash and input hash. Source is local or agent; CI evidence is written only by the verified ingest endpoint. Attachment files upload via the CLI (extenshi evidence push --attach); this tool records metadata only. Requires evidence.write OAuth scope.' +
 				PROVENANCE_HINT,
 			annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: true },
 			parameters: agentEvidenceSchema,
@@ -2148,10 +2433,28 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				}
 			},
 		})
+		const research =
+			!oauth && deps.buildMap && toolAllowed('plan_extension_mvp', deps.policy) ? mvpResearch() : undefined
+		if (research)
+			add({
+				name: 'plan_extension_mvp',
+				description:
+					'Draft user tasks and acceptance checks before creating a project. Free, local, no writes. Reuse research.sourceId from the last 32 market_overview, search_extensions, get_extension or get_reviews results in this process. Only Firefox and Edge excerpts can support review themes. Read budgets estimate how many credits to allow.',
+				annotations: {
+					title: 'Plan extension MVP',
+					readOnlyHint: true,
+					idempotentHint: true,
+					openWorldHint: false,
+				},
+				parameters: mvpParameters,
+				execute: async (args) => research.plan(args, mapAllowed),
+			})
+		const catalog = (tool: CatalogTool, payload: unknown, request: SampleRequest) =>
+			research ? research.capture(tool, payload, request) : renderCatalogPayload(payload)
 		add({
 			name: 'search_extensions',
 			description:
-				'Search the cross-store extension catalog (Chrome, Firefox, Edge). A free-text query matches ' +
+				'Search the cross-store extension catalog (Chrome, Firefox, Edge). Costs 1 read. A free-text query matches ' +
 				'the listing name and description, and also the features extracted for the extension ' +
 				'(what it does). A result that matched through a feature lists it in `matchedFeatures`. ' +
 				'Features are extracted for part of the catalog, so a result without `matchedFeatures` ' +
@@ -2255,7 +2558,11 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 						skip: args.skip,
 						take: limit,
 					})
-					return renderCatalogPayload(shapeSearch(result, limit))
+					return catalog('search_extensions', shapeSearch(result, limit), {
+						query: args.query,
+						stores: args.stores,
+						sort: args.sortBy ?? (args.query ? 'relevance' : 'popular'),
+					})
 				} catch (err) {
 					return readError(err, missingKeyMessage)
 				}
@@ -2265,7 +2572,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		add({
 			name: 'get_extension',
 			description:
-				'Get full catalog detail for one extension: metadata, per-store ratings, install counts, ' +
+				'Costs 1 read. Get full catalog detail for one extension: metadata, per-store ratings, install counts, ' +
 				'categories, and a security badge. Identify it by numeric catalog `extension_id` OR by its ' +
 				'`store_id` (the id in the store URL; add `store` for a Chrome/Edge id).',
 			parameters: z.object({ ...EXTENSION_REF_SHAPE }),
@@ -2275,7 +2582,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 					const extensionId = await resolveExtensionId(client, args)
 					const result = await client.getExtensionById(extensionId)
 					if (!result) throw new UserError(`No extension found with catalog ID ${extensionId}.`)
-					return renderCatalogPayload(shapeExtension(result))
+					return catalog('get_extension', shapeExtension(result), { extensionId })
 				} catch (err) {
 					return readError(err, missingKeyMessage)
 				}
@@ -2285,7 +2592,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		add({
 			name: 'get_reviews',
 			description:
-				'Get store user reviews for one extension from Firefox Add-ons and Edge Add-ons: star rating, ' +
+				'Costs 1 read per page. Get store user reviews for one extension from Firefox Add-ons and Edge Add-ons: star rating, ' +
 				'a short review excerpt, date and language, plus a store-level `aggregate` (rating, count, ' +
 				'reviews link). Chrome Web Store review rows are NOT returned (their text cannot be redistributed) — ' +
 				'for a Chrome extension the `aggregate` (with a link to the store reviews tab) is the only public ' +
@@ -2328,7 +2635,13 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 						minRating: args.min_rating,
 						sort: args.sort ?? 'recent',
 					})
-					return renderCatalogPayload(shapeReviews(result, limit))
+					return catalog('get_reviews', shapeReviews(result, limit), {
+						extensionId,
+						sort: args.sort ?? 'recent',
+						minRating: args.min_rating,
+						languageId: args.language_id,
+						cursor: args.cursor,
+					})
 				} catch (err) {
 					return readError(err, missingKeyMessage)
 				}
@@ -2419,15 +2732,21 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		add({
 			name: 'market_overview',
 			description:
-				'Aggregate catalog market intelligence. Called with NO arguments it returns a full ' +
+				'Budget 2 reads with query/store/category filters or 3 catalog-wide. Aggregate catalog market intelligence. Called with NO arguments it returns a full ' +
 				'CATALOG-WIDE overview: totals, store split, the category tree, and the extended facet ' +
 				'breakdown — Manifest V2/V3 adoption, sensitive-permission histogram, security risk-tier ' +
 				'distribution, trader status, update-recency, and review-count buckets. Pass a `query` ' +
 				'(and/or store/category filters) to scope those facets to a search result set instead.',
 			parameters: z.object({
 				query: z.string().optional().describe('Optional query to scope facets to a search.'),
-				stores: z.array(z.enum(['CHROME', 'FIREFOX', 'EDGE'])).optional(),
-				categories: z.array(z.string()).optional(),
+				stores: z
+					.array(z.enum(['CHROME', 'FIREFOX', 'EDGE']))
+					.optional()
+					.describe('Stores included in the overview, for example CHROME and FIREFOX.'),
+				categories: z
+					.array(z.string())
+					.optional()
+					.describe('Catalog category slugs to include in the totals.'),
 				facets: z
 					.array(z.enum(MARKET_FACETS))
 					.optional()
@@ -2449,6 +2768,13 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 					const client = bff(context)
 					const shapeOpts = { facets: args.facets, topN: args.top_n }
 					const scoped = Boolean(args.query?.trim() || args.stores?.length || args.categories?.length)
+					const overview = (payload: unknown) =>
+						catalog('market_overview', payload, {
+							query: args.query,
+							scoped,
+							stores: args.stores,
+							categories: args.categories,
+						})
 
 					// Search-scoped: progressive-narrowing facets over the match set.
 					if (scoped) {
@@ -2458,7 +2784,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 								.getSearchFacets({ query: args.query, stores: args.stores, categories: args.categories })
 								.catch(() => null),
 						])
-						return renderCatalogPayload(
+						return overview(
 							shapeMarketOverview(
 								{ scope: 'search', stats: stats ?? undefined, facets: facets ?? undefined },
 								shapeOpts,
@@ -2486,7 +2812,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 						count: r.count,
 						label: STORE_LABELS[r.store] ?? r.store,
 					}))
-					return renderCatalogPayload(
+					return overview(
 						shapeMarketOverview(
 							{
 								scope: 'catalog-wide',
@@ -2512,8 +2838,8 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			description:
 				'Report your remaining Extenshi credits — for checking whether a large request fits the ' +
 				'balance before running it. Returns every credit pool of the signed-in Extenshi account: `read` (spent one-per-call by ' +
-				'search_extensions / get_extension / get_reviews / market_overview / get_risk_by_store_ids — the ' +
-				'last one covers up to 40 extensions for that single credit; get_security costs 3) and ' +
+				'search_extensions / get_extension / get_reviews / get_risk_by_store_ids — the ' +
+				'last one covers up to 40 extensions for that single credit. Budget 3 for get_security and 2 for filtered or 3 for catalog-wide market_overview) and ' +
 				'`scan` (spent by scan_extension), plus `icon` and `inventory`. Each pool reports `remaining` — the ' +
 				'number that actually gates calls (one-time free grant + purchased credits) — and `freeRemaining` ' +
 				'(how much of the one-time, non-renewing signup grant is left). FREE to call: checking the balance ' +
@@ -2542,7 +2868,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			description:
 				'Report where a proposed change stands (any pending_approval response: the hosted connector’s proposals, ' +
 				'and request_license_terms_publication on any connection): pending (waiting for the owner in Dojo), ' +
-				'applying, applied, rejected, failed, expired or superseded, with a one-line summary and, once applied, the outcome. ' +
+				'applying, applied, rejected, failed, expired or superseded. For a regression repair check result.pullRequestUrl, since a branch may exist without a PR. Local store grants can also be approved, revoked, dispatching, submitted or uncertain. ' +
 				'Takes the approvalId from a pending_approval response. Approving happens only in Dojo, by the owner; ' +
 				'this tool only reads. FREE — spends no credit.',
 			parameters: z.object({
@@ -2651,15 +2977,22 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'src/extenshi.config.js. The config carries a fingerprint that lets extenshi.io recognise ' +
 				"the repository as this project's; a hand-rebuilt config lacks it, and the site then stops " +
 				'managing those values. Intended for a NEW extension: it is a complete starter set whose ' +
-				'files would replace same-named files in an existing repository. It is the same file set ' +
-				"the site commits. One browser per call (default: the project's first target). " +
+				'files would replace same-named files in an existing repository. The default matches the site. ' +
+				'An explicit task, framework or module adds build files and an Extenshi CLI test. Preview lists paths and permissions. ' +
+				'No files are written. One browser per call. ' +
 				'FREE — spends no credit.',
 			parameters: z.object({
 				projectId: z.string().describe('Project id from list_my_projects.'),
-				browser: z
-					.enum(['chrome', 'firefox', 'edge'])
+				...templateFilters,
+				browser: templateFilters.browser.describe(
+					"Target browser, defaulting to the project's first declared target.",
+				),
+				preview: z
+					.boolean()
 					.optional()
-					.describe("Target browser; defaults to the project's first declared target."),
+					.describe(
+						'When true, file paths and sizes, permissions and a test example replace full file contents.',
+					),
 			}),
 			execute: async (args, context) => {
 				try {
@@ -2667,7 +3000,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 						projectId: args.projectId,
 						browser: args.browser,
 					})
-					return JSON.stringify(scaffold, null, 2)
+					return JSON.stringify(projectScaffold(scaffold, args), null, 2)
 				} catch (err) {
 					return readError(err, missingKeyMessage)
 				}
@@ -2791,7 +3124,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'MCP tools from cabinet, CLI and external steps. Free; no key, account lookup or network request.',
 			parameters: z.object({
 				sections: z
-					.array(z.enum(['all', ...GUIDE_SECTIONS]))
+					.array(z.enum(['all', ...GUIDE_SECTIONS.filter((section) => section !== 'buildMap' || mapAllowed)]))
 					.optional()
 					.describe(
 						'Full guide sections to include: tools, localActions, services, repository, workflow, handoff, storeMedia, or all. ' +
@@ -2799,7 +3132,11 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 					),
 			}),
 			execute: async (args) =>
-				JSON.stringify(buildDevelopmentGuide(registeredTools, args?.sections), null, 2),
+				JSON.stringify(
+					buildDevelopmentGuide(registeredTools, args?.sections, (name) => toolAllowed(name, deps.policy)),
+					null,
+					2,
+				),
 		})
 
 		add({
@@ -2850,23 +3187,25 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			},
 		})
 
+		const skills = SKILL_NAMES.filter((name) => skillAllowed(name, deps.policy))
 		add({
 			name: 'get_skill',
 			description:
-				'Returns an Extenshi agent skill: the SKILL.md with the instructions for one kind of extension work ' +
-				'(extension-scaffold, extension-testing, extension-paywall and the others the development guide and the ' +
-				'build map name). Without a name it lists every skill with its description. These are the files the ' +
-				'Extenshi plugin installs, for a client that has no plugin; the same files are the skill:// resources of ' +
-				'this server. Free; no key or network request.',
+				'Returns the SKILL.md for one extension task. Without a name, lists skills on this connection. ' +
+				'The same files are available as skill:// resources. Free, with no key or network request.',
 			parameters: z.object({
 				name: z
-					.enum(SKILL_NAMES as [string, ...string[]])
+					.enum(skills as [string, ...string[]])
 					.optional()
-					.describe('The skill to return, e.g. "extension-scaffold". Omitted: the list of skills.'),
+					.describe('Name of the skill to read. Without a name, returns the available skills.'),
 			}),
 			execute: async (args) => {
+				if (args?.name && !skills.includes(args.name)) throw new UserError('Unknown skill.')
 				const text = args?.name ? skillText(args.name) : undefined
-				return text ?? JSON.stringify({ skills: skillSummaries() }, null, 2)
+				return (
+					text ??
+					JSON.stringify({ skills: skillSummaries().filter(({ name }) => skills.includes(name)) }, null, 2)
+				)
 			},
 		})
 
@@ -3057,7 +3396,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		add({
 			name: 'list_extension_templates',
 			description:
-				'The kinds of browser extension you can build, with the permissions each one REQUIRES: ' +
+				'Versioned extension starters by browser, framework, task and optional modules, with the minimum permissions for each shape. ' +
 				'Popup (toolbar window), Side panel (docked beside the page), Page enhancer (runs on sites ' +
 				'you list), In-page assistant (your own UI over any site). Types combine, and the required ' +
 				'permissions are the union. Applies when choosing manifest permissions: it gives the minimum ' +
@@ -3066,12 +3405,13 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'name a file the package lacks. ' +
 				"FREE: no API key, no quota. A specific project's chosen types are in get_project_state.",
 			parameters: z.object({
+				...templateFilters,
 				types: z
 					.array(z.string())
 					.optional()
 					.describe('Type ids to include (popup, sidepanel, content, overlay); all four when omitted.'),
 			}),
-			execute: async (args) => renderExtensionTemplates(args.types),
+			execute: async (args) => renderExtensionTemplates(args.types, args),
 		})
 	}
 
@@ -3225,6 +3565,7 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		add({
 			name: 'report_build_step',
 			description:
+				'Local package_extension and test_extension already journal results under build and matrix. Use get_build_map browserChecks before marking a task done. Partial, stale or missing checks leave coverage open. ' +
 				'Report on a build map step as an agent. state: start (you are on it; the answer names the step’s skills, ' +
 				'the published instructions to load before the work), progress (with progress 0–1), done ' +
 				'(closes the current task, or `task`; `files` are hashed into the evidence journal as proof) or stop. The ' +
@@ -3234,13 +3575,26 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 				'in the author’s words) to record the author’s answer. Never record a choice the author did not make. For a ' +
 				'step the author answers on the map (idea, surfaces, browsers, pricing) pass `answer` to propose the value: ' +
 				'what they said in the chat, or your recommendation; the step shows it filled in and counts once the ' +
-				'author saves it there. ' +
+				'author saves it there. Before a task the author marks themselves (the store declarations, an account, a ' +
+				'form) pass `materials`: a note to them in their language and the files or pages they need to see to ' +
+				'decide; the step shows them above its button. With `materials` and no `state`, nothing else is reported. ' +
+				'When the author tells you in the chat that such a task is done (the store account exists, the form is made), ' +
+				'pass `authorSaid` with their words: it closes on their word, drawn like their own mark. A task with nothing ' +
+				'to do (no findings to fix) closes with `nothing` and the reason, shown as no work done. `start` on a step ' +
+				'that spends the author’s credits or sends their files to Extenshi answers with `consent`: tell them what it ' +
+				'sends and spends and get a yes before you run the tool. Files are looked for in projectDir first, then in ' +
+				'the other checkouts of the project; when you work in a git worktree, set projectDir to it. ' +
 				'Free; writes .extenshi/build-map.json in the project.',
 			parameters: z.object({
 				projectDir: projectDirParam,
 				step: stepParam,
 				agent: agentParam,
-				state: z.enum(['start', 'progress', 'done', 'stop']).optional().describe('Default: done.'),
+				state: z
+					.enum(['start', 'progress', 'done', 'stop', 'keep'])
+					.optional()
+					.describe(
+						'Default: done. keep: a done step that get_build_map lists under `changed` stands as it is (you redid the work, or the change does not touch it); say which in `note`.',
+					),
 				task: z
 					.number()
 					.int()
@@ -3258,7 +3612,27 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 					.max(280)
 					.optional()
 					.describe('What the closed task produced, in one line (default: the task).'),
-				note: z.string().max(280).optional(),
+				nothing: z
+					.string()
+					.min(1)
+					.max(280)
+					.optional()
+					.describe(
+						'With state done, instead of claim: the task had nothing to do, and why — what you looked at and what it showed.',
+					),
+				authorSaid: z
+					.string()
+					.min(1)
+					.max(280)
+					.optional()
+					.describe(
+						'The author’s own words from the chat that a task they mark themselves is done. Closes the current task (or `task`) on their word; never your own judgment, and not for the modules.',
+					),
+				note: z
+					.string()
+					.max(280)
+					.optional()
+					.describe('Short update on this step for the author, up to 280 characters.'),
 				files: z
 					.array(z.string().min(1))
 					.max(20)
@@ -3292,6 +3666,28 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 					.optional()
 					.describe(
 						'Propose the answer to a step the author answers on the map: idea (a text), surfaces or browsers (comma-separated ids), pricing (one-time, subscription or both).',
+					),
+				materials: z
+					.object({
+						note: z
+							.string()
+							.max(1000)
+							.optional()
+							.describe(
+								'For the author, in the language they write in: what was done, what to look at, your recommendation.',
+							),
+						files: z
+							.array(z.string().min(1))
+							.max(12)
+							.optional()
+							.describe(
+								'Project files for the author to open, relative to projectDir: .html, .md, .txt, .json, .csv or an image. A JSON list of { category, answer, reason, source } is drawn as a table (the store declarations).',
+							),
+						urls: z.array(z.string().url()).max(12).optional().describe('Public https pages for the author.'),
+					})
+					.optional()
+					.describe(
+						'What the author looks at on the step before a task of their own. Replaces what was left before; an empty object takes it off.',
 					),
 			}),
 			execute: async (args) => {
@@ -3339,7 +3735,11 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 			description:
 				'Offer the author variants to choose from on the build map: icon concepts (iconConcepts), screenshots ' +
 				'(screenshots) or listing copy (listing). Each variant is a preview page or image inside the project (an ' +
-				'`npx @extenshi/cli icon preview` page fits icons) or an https address; `image` adds a thumbnail. The step ' +
+				'`npx @extenshi/cli icon preview` page fits icons) or an https address; `image` adds a thumbnail. A set of ' +
+				'images is one variant: give the folder, or the screenshots.json that `extenshi screenshots` writes, as its ' +
+				'preview, and the map draws the gallery (grouped by locale or folder, full size on click). With one variant ' +
+				'the author approves it or says what to change. A preview page is served sandboxed and loads nothing but ' +
+				'itself (inline script and style; images only as data: or blob:). The step ' +
 				'waits on the author until they pick one or ask for another round. Returns the link to the step while the ' +
 				'map runs: give it to the author, then read the answer with get_build_map. Free; local files only.',
 			parameters: z.object({
@@ -3354,13 +3754,16 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 								.string()
 								.min(1)
 								.describe(
-									'A preview page or image inside the project, relative to projectDir, or an https address.',
+									'A preview page or image inside the project, relative to projectDir, a folder of images or a screenshots.json there, or an https address.',
 								),
 							image: z.string().min(1).optional().describe('A thumbnail image for the map, like preview.'),
 						}),
 					)
 					.min(1)
-					.max(8),
+					.max(8)
+					.describe(
+						'Options for the author to review. Each needs a label and a preview. An image provides a thumbnail.',
+					),
 			}),
 			execute: async (args) => {
 				const { projectDir, ...input } = args
@@ -3373,112 +3776,131 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 		add({
 			name: 'publish_extension',
 			description:
-				'Publish an extension artifact (.zip/.crx/.xpi) to Chrome Web Store, Firefox AMO, and/or Edge Add-ons: ' +
-				'uploads and submits a new version to each selected store. ' +
-				'FREE and fully local: the upload goes from this machine straight to the store APIs using store ' +
-				'credentials from the MCP server environment (CHROME_APP_ID/CHROME_PUBLISHER_ID/CHROME_SERVICE_ACCOUNT_KEY, ' +
-				'FIREFOX_ADDON_GUID/FIREFOX_JWT_ISSUER/FIREFOX_JWT_SECRET, EDGE_PRODUCT_ID/EDGE_CLIENT_ID/EDGE_API_KEY). ' +
+				'Request one Dojo owner approval per store for the exact local package, account and materials. ' +
+				'Without approval_ids the result is a proposal. get_approval shows its status. Matching approved IDs permit one dispatch. ' +
+				'Requires project_id, an Extenshi developer key and local CLI 0.81.0+. Store credentials and files stay local. ' +
+				'After a timeout check get_approval and run reconcile_store_submission in the release profile. ' +
 				"Chrome uses the author's own service account (Chrome Web Store API V2), which updates existing items only. " +
 				'The upload itself is local, but ' +
 				'publishing is in an active testing phase: a quick Extenshi access check runs first (it identifies your ' +
 				'account by EXTENSHI_API_KEY). Edge submissions are polled to a terminal status. For Firefox, ' +
 				'listing_path turns the upload into a listed AMO submission with metadata: first-time add-on creation ' +
-				'(gated by allow_new_addon or the project decision), per-locale name/summary/description, categories, ' +
+				'(requires the project decision), per-locale name/summary/description, categories, ' +
 				'license, homepage, support email and URL, privacy policy, release and reviewer notes, reviewer source ' +
 				'(source_path) and previews (screenshots_dir); the result lists each step. source_path without ' +
 				'listing_path updates an existing AMO add-on: the version is created with release_notes and ' +
 				'reviewer_notes, the source archive is uploaded to it, and the listing stays as it is. The artifact is not ' +
 				'security-scanned by this tool (scanning is scan_extension).',
-			parameters: z.object({
-				artifact_path: z
-					.string()
-					.describe('Path to the packaged extension (.zip for Chrome/Edge, .xpi/.zip for Firefox).'),
-				stores: z
-					.array(z.enum(['chrome', 'firefox', 'edge']))
-					.optional()
-					.describe(
-						'Target stores; defaults to every store that has complete credentials in the environment.',
-					),
-				firefox_artifact_path: z
-					.string()
-					.optional()
-					.describe('Separate Firefox artifact (.xpi); defaults to artifact_path.'),
-				release_notes: z
-					.string()
-					.optional()
-					.describe(
-						"Firefox: the new version's public release notes on AMO (en-US; an AMO listing's own release notes " +
-							'win). Edge: sent as the notes for certification, which only reviewers see, unless reviewer_notes ' +
-							'is given. Chrome: not sent (the Chrome Web Store API has no such field).',
-					),
-				reviewer_notes: z
-					.string()
-					.optional()
-					.describe(
-						"Notes for store reviewers only, not shown publicly. Firefox: the version's AMO approval notes, at most " +
-							"3,000 characters (an AMO listing's own reviewer notes win). Edge: the notes for certification, " +
-							'in place of release_notes. Chrome: not sent.',
-					),
-				listing_path: z
-					.string()
-					.optional()
-					.describe(
-						'Firefox: AMO listing file (JSON with per-locale fields, or the AMO.md that generate-listing --store ' +
-							'firefox writes, placeholders filled). Makes the Firefox submission a listed one with metadata: ' +
-							'the add-on is created on first submission (see allow_new_addon) or its listing is edited, then ' +
-							'privacy policy, release notes, reviewer notes, source and previews are applied.',
-					),
-				source_path: z
-					.string()
-					.optional()
-					.describe(
-						'Firefox: reviewer source archive (.zip/.tar.gz/.tgz/.tar.bz2), uploaded to the new version after ' +
-							'it is created. With listing_path it is part of the listed submission. Without listing_path it ' +
-							'updates an add-on that already exists on AMO: the version is created with release_notes and ' +
-							'reviewer_notes, the archive is uploaded to it, and the listing is not read or changed.',
-					),
-				screenshots_dir: z
-					.string()
-					.optional()
-					.describe(
-						'Firefox: AMO previews in file-name order: a directory of .png/.jpg/.gif files, or the extenshi ' +
-							'screenshots output directory (its firefox/<locale>/ set, default locale first). Needs listing_path.',
-					),
-				allow_new_addon: z
-					.boolean()
-					.optional()
-					.describe(
-						'Firefox: permits creating a NEW AMO add-on, whose id becomes permanent. With project_id the ' +
-							"project's decided amo.addonId governs creation instead.",
-					),
-				addon_id: z
-					.string()
-					.max(255)
-					.optional()
-					.describe(
-						'Firefox: the AMO add-on id ({GUID} or name@domain), stated explicitly. Needed with allow_new_addon ' +
-							'when there is no project_id; fills FIREFOX_ADDON_GUID when the environment has none.',
-					),
-				replace_screenshots: z
-					.boolean()
-					.optional()
-					.describe('Firefox: replaces the previews of an existing AMO add-on with screenshots_dir.'),
-				project_id: z
-					.string()
-					.uuid()
-					.optional()
-					.describe(
-						'Dojo project id. Its owner-decided amo.addonId gates first-time AMO creation and has to equal FIREFOX_ADDON_GUID.',
-					),
-				extension_id: z
-					.number()
-					.optional()
-					.describe('Numeric catalog ID — checks publish-beta access against this specific extension.'),
-				validate_only: z
-					.boolean()
-					.optional()
-					.describe('Only check which store credentials are configured and valid; publish nothing.'),
-			}),
+			parameters: z
+				.object({
+					artifact_path: z
+						.string()
+						.describe('Path to the packaged extension (.zip for Chrome/Edge, .xpi/.zip for Firefox).'),
+					stores: z
+						.array(z.enum(['chrome', 'firefox', 'edge']))
+						.optional()
+						.describe('Name each store explicitly for submission. Validation alone can check all stores.'),
+					firefox_artifact_path: z
+						.string()
+						.optional()
+						.describe('Separate Firefox artifact (.xpi); defaults to artifact_path.'),
+					release_notes: z
+						.string()
+						.optional()
+						.describe(
+							"Firefox: the new version's public release notes on AMO (en-US; an AMO listing's own release notes " +
+								'win). Edge: sent as the notes for certification, which only reviewers see, unless reviewer_notes ' +
+								'is given. Chrome: not sent (the Chrome Web Store API has no such field).',
+						),
+					reviewer_notes: z
+						.string()
+						.optional()
+						.describe(
+							"Notes for store reviewers only, not shown publicly. Firefox: the version's AMO approval notes, at most " +
+								"3,000 characters (an AMO listing's own reviewer notes win). Edge: the notes for certification, " +
+								'in place of release_notes. Chrome: not sent.',
+						),
+					listing_path: z
+						.string()
+						.optional()
+						.describe(
+							'Firefox: AMO listing file (JSON with per-locale fields, or the AMO.md that generate-listing --store ' +
+								'firefox writes, placeholders filled). Makes the Firefox submission a listed one with metadata: ' +
+								'the add-on is created on first submission (see allow_new_addon) or its listing is edited, then ' +
+								'privacy policy, release notes, reviewer notes, source and previews are applied.',
+						),
+					source_path: z
+						.string()
+						.optional()
+						.describe(
+							'Firefox: reviewer source archive (.zip/.tar.gz/.tgz/.tar.bz2), uploaded to the new version after ' +
+								'it is created. With listing_path it is part of the listed submission. Without listing_path it ' +
+								'updates an add-on that already exists on AMO: the version is created with release_notes and ' +
+								'reviewer_notes, the archive is uploaded to it, and the listing is not read or changed.',
+						),
+					screenshots_dir: z
+						.string()
+						.optional()
+						.describe(
+							'Firefox: AMO previews in file-name order: a directory of .png/.jpg/.gif files, or the extenshi ' +
+								'screenshots output directory (its firefox/<locale>/ set, default locale first). Needs listing_path.',
+						),
+					allow_new_addon: z
+						.boolean()
+						.optional()
+						.describe(
+							'Firefox: request creation of a NEW AMO add-on, whose id becomes permanent. The ' +
+								"project's decided amo.addonId governs creation instead.",
+						),
+					addon_id: z
+						.string()
+						.max(255)
+						.optional()
+						.describe(
+							'Firefox: the AMO add-on id ({GUID} or name@domain), stated explicitly. Needed with allow_new_addon ' +
+								'to fill FIREFOX_ADDON_GUID when the environment has none.',
+						),
+					replace_screenshots: z
+						.boolean()
+						.optional()
+						.describe('Firefox: replaces the previews of an existing AMO add-on with screenshots_dir.'),
+					project_id: z
+						.string()
+						.uuid()
+						.optional()
+						.describe(
+							'Dojo project id. Its owner-decided amo.addonId gates first-time AMO creation and has to equal FIREFOX_ADDON_GUID.',
+						),
+					extension_id: z
+						.number()
+						.optional()
+						.describe('Legacy field. Access is checked against the exact store ID.'),
+					chrome_publish_type: z
+						.enum(['default', 'staged'])
+						.optional()
+						.describe('Chrome only. Staged holds approved releases in the dashboard.'),
+					chrome_rollout_percent: z
+						.number()
+						.int()
+						.min(1)
+						.max(100)
+						.optional()
+						.describe('Initial Chrome rollout percentage. Defaults to the current dashboard setting.'),
+					approval_ids: z
+						.object({
+							chrome: z.string().uuid().optional(),
+							firefox: z.string().uuid().optional(),
+							edge: z.string().uuid().optional(),
+						})
+						.strict()
+						.optional()
+						.describe('One Dojo approvalId per selected store for dispatch. Absent for proposals.'),
+					validate_only: z
+						.boolean()
+						.optional()
+						.describe('Only check which store credentials are configured and valid; publish nothing.'),
+				})
+				.strict(),
 			execute: async (args, context) => {
 				try {
 					if (args.validate_only) {
@@ -3486,28 +3908,26 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 						return JSON.stringify({ checks }, null, 2)
 					}
 
-					// Publish-access gate: `publish` is in an active testing phase. One BFF
-					// preflight evaluates the `publish-access` PostHog flag for this developer
-					// / extension. Fails open on any transport error — only a definitive
-					// server "no" blocks here (see checkPublishAccess).
-					const creds = storeCredentialsFor(args.addon_id, process.env, args.stores)
-					const storeIds: Partial<Record<'chrome' | 'firefox' | 'edge', string>> = {}
-					if (creds.chrome) storeIds.chrome = creds.chrome.appId
-					if (creds.firefox) storeIds.firefox = creds.firefox.addonGuid
-					if (creds.edge) storeIds.edge = creds.edge.productId
-					const access = await checkPublishAccess({
-						bffUrl: deps.cfg.bffUrl,
-						apiKey: deps.getApiKey?.(context) ?? null,
-						storeIds,
-						extensionId: args.extension_id,
-					})
-					if (!access.allowed) {
+					if (!args.project_id || !args.stores?.length || new Set(args.stores).size !== args.stores.length)
 						throw new UserError(
-							access.message ??
-								"Publishing is in an active testing phase and isn't available for your account yet.",
+							'Publishing requires project_id and an explicit list of distinct stores. Use validate_only for a credential check.',
 						)
-					}
-
+					if (
+						args.approval_ids &&
+						(Object.keys(args.approval_ids).length !== args.stores.length ||
+							args.stores.some((store) => !args.approval_ids?.[store]))
+					)
+						throw new UserError(
+							'Supply one approval ID for each selected store or omit approval_ids to request permission.',
+						)
+					if (
+						(args.chrome_publish_type || args.chrome_rollout_percent !== undefined) &&
+						!args.stores.includes('chrome')
+					)
+						throw new UserError('Chrome distribution settings require chrome in stores.')
+					const apiKey = deps.getApiKey?.(context)
+					if (!apiKey) throw new UserError('An Extenshi developer key is required to request owner approval.')
+					const creds = storeCredentialsFor(args.addon_id, process.env, args.stores)
 					let firefoxListing: PublishArgs['firefoxListing']
 					if (args.screenshots_dir && !args.listing_path)
 						throw new UserError('screenshots_dir needs listing_path, the AMO listing the previews belong to.')
@@ -3539,15 +3959,27 @@ export function registerTools(server: FastMCP, deps: ToolDeps): void {
 					}
 
 					void context.reportProgress({ progress: 0, total: 1 })
-					const result = await publishArtifact({
-						artifactPath: args.artifact_path,
-						stores: args.stores,
-						firefoxArtifactPath: args.firefox_artifact_path,
-						releaseNotes: args.release_notes,
-						reviewerNotes: args.reviewer_notes,
-						addonId: args.addon_id,
-						firefoxListing,
-					})
+					const result = await publishArtifact(
+						{
+							artifactPath: args.artifact_path,
+							chromePublishType: args.chrome_publish_type,
+							chromeRolloutPercent: args.chrome_rollout_percent,
+							stores: args.stores,
+							firefoxArtifactPath: args.firefox_artifact_path,
+							releaseNotes: args.release_notes,
+							reviewerNotes: args.reviewer_notes,
+							firefoxListing,
+						},
+						{
+							client: bff(context),
+							testing: deps.testing ?? localTesting(process.cwd()),
+							projectId: args.project_id,
+							apiKey,
+							bffUrl: deps.cfg.bffUrl,
+							credentials: creds,
+							approvalIds: args.approval_ids,
+						},
+					)
 					void context.reportProgress({ progress: 1, total: 1 })
 					return JSON.stringify(result, null, 2)
 				} catch (err) {

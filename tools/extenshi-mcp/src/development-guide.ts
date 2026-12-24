@@ -50,9 +50,10 @@ export const DEVELOPMENT_SERVICES = [
 			'get_security',
 			'get_risk_by_store_ids',
 			'market_overview',
+			'plan_extension_mvp',
 		],
 		access:
-			'Identity required. Catalog tools cost 1 read per call; get_security costs 3. Bulk risk: up to 40 per call. Chrome review text is unavailable; its aggregate rating is available.',
+			'Catalog reads require identity. Budget one credit per search, detail, review page or batch of up to 40 risks, three for security and two for a filtered overview or three catalog-wide. Chrome provides aggregates. Local MVP planning is free.',
 		urls: [docs('mcp'), 'https://catalog.extenshi.io'],
 	},
 	{
@@ -95,9 +96,15 @@ export const DEVELOPMENT_SERVICES = [
 	{
 		id: 'manifest',
 		purpose: 'Minimum permissions, target browsers and manifest entries, with every referenced file present.',
-		tools: ['list_extension_templates', 'get_project_state', 'get_project_scaffold'],
+		tools: [
+			'list_extension_templates',
+			'get_project_state',
+			'get_project_scaffold',
+			'plan_extension_modules',
+			'apply_extension_modules',
+		],
 		access:
-			'Free template reference; project reads require identity. The cabinet also has a manifest editor.',
+			'Free template reference by browser, framework, task and optional modules (localization, feedback, sync, subscription). Subscription is an offline mock. Project reads require identity. With preview=true the scaffold lists module setup, paths, permissions and a sample test. Existing MV3 projects use plan_extension_modules and apply_extension_modules in local develop or all. Review the diff before confirming the single-use plan. The cabinet also has a manifest editor.',
 		urls: [docs('manifest-generator'), toolPage('manifest-generator')],
 	},
 	{
@@ -157,6 +164,7 @@ export const DEVELOPMENT_SERVICES = [
 			'set_page_translations',
 			'list_uninstall_forms',
 			'get_uninstall_form',
+			'create_uninstall_form',
 			'update_uninstall_form',
 			'get_uninstall_offer',
 			'update_uninstall_offer',
@@ -164,13 +172,14 @@ export const DEVELOPMENT_SERVICES = [
 			'list_uninstall_responses',
 			'list_feedback_forms',
 			'get_feedback_form',
+			'create_feedback_form',
 			'update_feedback_form',
 			'preview_feedback_form',
 			'list_feedback_responses',
 			'find_brand_mentions',
 		],
 		access:
-			'Free welcome-page specification and pin guide kit (generate_pin_guide: offline SVG, CSP-safe HTML and chrome.i18n captions in 11 languages for a welcome page bundled in the extension). Editing, hosting and responses live in the cabinet where enabled; account/project limits apply. MCP returns specifications and saved state, and publishes the install instructions page (free; hosted.write) — the uninstall form is created and the welcome page is edited in the cabinet. An existing uninstall survey is read, previewed and changed over MCP (list/get/preview_uninstall_form; update_uninstall_form with dryRun, expectedUpdatedAt and an idempotencyKey; hosted.write), keeping its URL and responses; each change is listed for the owner in Dojo. Its answers are read with list_uninstall_responses (project.read): newest first, filtered by version and date, with counts by reason and version and the uninstalls that reached the page; the email a person left is returned to an API key only. The feedback form (feedback.extenshi.io) is the same engine for users who still have the extension: it is created in the cabinet, opened from Options, the popup ("Doesn’t work on this site?" with `?cat=site_not_working#site=<hostname>`: the site goes in the URL fragment, which is never sent to a server, so it is transmitted only when the person presses Send; `?site=` still works for released extensions), the trial-ended screen or a rating nudge, reads only the parameters v, src, cat, browser, lang and site, and is read, previewed, changed (update_feedback_form, hosted.write) and its answers listed (list_feedback_responses, filters by category, source, version and date) over MCP; its link is FEEDBACK_FORM_URL in the integration config, and REVIEW_URLS holds the review pages of the published store listings. While get_project_state lists FEEDBACK_FORM_URL in integration.unwired the project has no form: offer one to the author (they create it in the cabinet; never invent the URL), then wire the openSnippet from get_feedback_form into Options and the popup. After a rename, find_brand_mentions lists every hosted field still holding the old name and the tool that fixes it; get_project_state reports the same on its own in `staleNames`: the project keeps every name it took (Dojo settings, import_manifest), so earlier names are searched without being asked for. The hosted uninstall form, welcome page and install instructions open in the user’s browser language (the generated snippets pass chrome.i18n.getUILanguage() as `hl`) when the project offers it, otherwise in the project’s own language: built-in text is translated by Extenshi (en + 10 languages); the developer’s own text is translated per field with get_page_translations / set_page_translations (identity; hosted.write to save).',
+			'Free welcome-page specification and pin guide kit (generate_pin_guide: offline SVG, CSP-safe HTML and chrome.i18n captions in 11 languages for a welcome page bundled in the extension). Editing, hosting and responses live in the cabinet where enabled; account/project limits apply. MCP returns specifications and saved state, and publishes the install instructions page (free; hosted.write) — the welcome page is edited in the cabinet. An uninstall survey is created in the cabinet or over MCP (create_uninstall_form with dryRun and an idempotencyKey; hosted.write; the same per-project limit as the cabinet), then read, previewed and changed over MCP (list/get/preview_uninstall_form; update_uninstall_form with dryRun, expectedUpdatedAt and an idempotencyKey; hosted.write), keeping its URL and responses; each creation and change is listed for the owner in Dojo. Its answers are read with list_uninstall_responses (project.read): newest first, filtered by version and date, with counts by reason and version and the uninstalls that reached the page; the email a person left is returned to an API key only. The feedback form (feedback.extenshi.io) is the same engine for users who still have the extension: it is created in the cabinet or with create_feedback_form (hosted.write, same limit as the cabinet), opened from Options, the popup ("Doesn’t work on this site?" with `?cat=site_not_working#site=<hostname>`: the site goes in the URL fragment, which is never sent to a server, so it is transmitted only when the person presses Send; `?site=` still works for released extensions), the trial-ended screen or a rating nudge, reads only the parameters v, src, cat, browser, lang and site, and is read, previewed, changed (update_feedback_form, hosted.write) and its answers listed (list_feedback_responses, filters by category, source, version and date) over MCP; its link is FEEDBACK_FORM_URL in the integration config, and REVIEW_URLS holds the review pages of the published store listings. While get_project_state lists FEEDBACK_FORM_URL in integration.unwired the project has no form: offer one to the author (they create it in the cabinet; never invent the URL), then wire the openSnippet from get_feedback_form into Options and the popup. After a rename, find_brand_mentions lists every hosted field still holding the old name and the tool that fixes it; get_project_state reports the same on its own in `staleNames`: the project keeps every name it took (Dojo settings, import_manifest), so earlier names are searched without being asked for. The hosted uninstall form, welcome page and install instructions open in the user’s browser language (the generated snippets pass chrome.i18n.getUILanguage() as `hl`) when the project offers it, otherwise in the project’s own language: built-in text is translated by Extenshi (en + 10 languages); the developer’s own text is translated per field with get_page_translations / set_page_translations (identity; hosted.write to save).',
 		urls: [
 			DEVELOPMENT_GUIDE_URL,
 			docs('pin-guide'),
@@ -202,6 +211,11 @@ export const DEVELOPMENT_SERVICES = [
 			'remove_custom_domain',
 			'upload_project_media',
 			'upsert_hosted_page',
+			'get_custom_html',
+			'upload_custom_html',
+			'publish_custom_homepage',
+			'publish_custom_welcome_page',
+			'restore_page_builder',
 		],
 		access:
 			"The landing-page generator is free and offline: it returns static HTML (CLI: extenshi page generate). Schema v2 (schemaVersion 2) makes it a full homepage: ordered sections (hero, about, features, screenshots, how-it-works, pricing bound to Pay offers by SKU, FAQ with FAQPage JSON-LD, attributed testimonials only, store badges, changelog, links), theme tokens from allowlists, SEO/OG fields, per-locale pages with hreflang, and llms.txt — all declarative, no HTML or JS. draft_landing_page (project.read; CLI: extenshi page draft) builds a v2 form from project state and lists what it could not fill; preview_landing_page (CLI: extenshi page preview) validates and renders exactly what publish would serve, with a path and fix per problem. The same page can be hosted by Extenshi at page.extenshi.io/{code} with publish_landing_page (identity and hosted.write; CLI: extenshi page publish), which also registers it as the project homepage; every publish is a version (list_landing_page_versions / rollback_landing_page; CLI: extenshi page versions / rollback). A custom domain (Pro, one per project; set/verify/get/remove_custom_domain, CLI: extenshi domain add|verify|status|remove) serves the homepage at the domain root after a TXT ownership check and an HTTPS certificate, and switches its canonical and HOMEPAGE_URL; ownership is re-checked every 6 hours and a domain that loses its TXT record is suspended; images there are store screenshots, Dojo uploads or files uploaded with upload_project_media (hosted.write; CLI: extenshi media upload, or page publish --upload-local) to the project's public media store. Store screenshots per locale come from CLI extenshi screenshots and listing artwork from CLI extenshi icon store-assets (formats and sizes: guide section storeMedia). A page hosted elsewhere on HTTPS is registered with upsert_hosted_page (CLI: extenshi page register). The registered homepage feeds HOMEPAGE_URL. Listing copy and store-risk review are covered by CLI generate-listing / review-risk and cabinet tools where enabled. MCP has no listing or SEO execution tool.",
@@ -218,18 +232,53 @@ export const DEVELOPMENT_SERVICES = [
 		id: 'verification-and-ci',
 		purpose:
 			'Reproducible per-browser packages, installed smoke tests of the exact package in Chromium, Edge and Firefox, store-risk review, final package scan, and release evidence recorded from those results.',
-		tools: ['scan_extension', 'record_project_evidence', 'get_release_readiness'],
+		tools: [
+			'preview_extension',
+			'get_test_environment',
+			'package_extension',
+			'test_extension',
+			'generate_regression_tests',
+			'get_regression_history',
+			'reproduce_release_regression',
+			'propose_regression_fix',
+			'verify_listing_claims',
+			'start_extension_session',
+			'inspect_extension',
+			'interact_extension',
+			'reload_extension',
+			'assert_extension',
+			'capture_extension',
+			'get_extension_logs',
+			'get_extension_diagnostics',
+			'diagnose_extension_theme',
+			'set_extension_overrides',
+			'stop_extension_session',
+			'scan_extension',
+			'record_project_evidence',
+			'get_release_readiness',
+			'get_browser_matrix',
+		],
 		access:
-			'Local CLI, free: `extenshi package <dir> --browser chrome,edge,firefox` writes byte-reproducible zips plus extenshi-packages.json (sha256 per browser; refuses a placeholder Firefox add-on ID; --fix-war expands wildcard web_accessible_resources). `extenshi test smoke <zip|extenshi-packages.json> --browser chromium|edge|firefox --json` installs that exact zip and checks service worker/background start, manifest errors and console errors on popup/options pages (Playwright for Chromium/Edge, any Firefox binary). `extenshi test run <zip|extenshi-packages.json> --browser chromium|edge|firefox [--scenario <file>] --json` runs the scenarios of extenshi.tests.json against that exact zip and prints one extenshi.test-cell result (Firefox runs only open, wait, waitSettle and expectNoConsoleError so far). `extenshi test scenarios draft <package>` presses up to 6 labelled controls per extension page, writes the control inventory to .extenshi/recon.json and evidence-quoted scenarios to extenshi.tests.draft.json; `extenshi test scenarios prompt <package>` prints a brief from which a coding agent writes extenshi.tests.agent.json plus extenshi.tests.agent.md with a mandatory "Not checked and why" section; `extenshi test scenarios migrate` turns a scenes.json into extenshi.tests.json. Drafted and agent-written scenarios run as not written by the author (evidence required, no eval or init, destructive-looking controls refused) until the author copies them into extenshi.tests.json. `--evidence` on scan, review-risk, generate-listing, test smoke and screenshots records scan / permissions / listing (per locale) / installed / screenshots (per locale and store) evidence for the project bound with `extenshi project bind` (advisory listing findings stay passed and are listed in the evidence summary); release prepare accepts extenshi-packages.json. Scan requires an API key and spends 1 scan credit. CI: the scaffold writes .github/workflows/extenshi-verify.yml and extenshi-evidence.yml; CI-sourced evidence arrives through `extenshi evidence ingest` with the create_ci_ingest_secret secret.',
+			'Use get_browser_matrix for GitHub Actions coverage, audience-based recommendations, matching API advisories and report links. Recommendations describe the next run. Check actual versions for coverage. Compare package hashes, run IDs and ages. Local runs cannot attest CI. Never request the ingest secret in chat. ' +
+			'On local develop or all, preview_extension opens a trusted unpacked build in a temporary window with sample tabs, selection and storage. Gallery keeps screenshots local by default. Share views lets the author select PNGs and confirm a temporary link locally with a developer key. Recipients can browse the screenshots. The author can choose a published landing page, an enabled feedback form for this version or a Build Map review visible to agents. Verified authors can also submit the selected views for independent review before publication on a catalog card. Manage or revoke active links in the window. With CLI 0.84.0+, use artifactPath for a Chrome package manifest or a ZIP with sha256. Run ZIP opens a clean network-enabled Chromium profile after local confirmation. No preview mode counts toward the browser matrix. ' +
+			'Local stdio with the develop or all profile and @extenshi/cli/testing: check get_test_environment, package a built directory with package_extension, then test_extension in smoke or run mode. Use generate_regression_tests to draft checks from author-supplied complaints or version-filtered forms, review the draft, then run it separately. For a confirmed release regression, propose_regression_fix can test exact edits across up to five files using fragments from a trusted earlier GitHub commit. Prefer edits over a whole-file restore to preserve unrelated changes. For new code show patches first, obtain permission for local execution and sharing replacement text with Dojo, and leave EXTENSHI_MCP_REPAIR_PATCHES to the owner. Never include secrets. For bundled projects, get explicit permission before running npm run build. Use build with edits or authorized patches under src/ and both trusted source directories configured by the owner. Only the owner can authorize the draft PR in Dojo. Reuse the same scenarioPath after a fix and inspect get_regression_history for comparable observations. Use verify_listing_claims to compare listing promises with the manifest, review-risk checks and scoped browser behavior before editing store copy. For a Chromium or Edge browser theme, use diagnose_extension_theme to compare declared and resolved colors and check contrast. Firefox defaults to one read-only popup or options tab. Use start_extension_session, inspect_extension, assert_extension and stop_extension_session. When the operator enables Firefox BiDi, interact_extension supports switching tabs with open, clicking, filling plain text and selecting an option by index. For a test page, use openSite with an alias from testPages. Inspect again to get current same-origin frame IDs and their parentId. For live Chromium or Edge inspection, use start_extension_session, inspect_extension and get_extension_logs. Use get_extension_diagnostics for load checks, the temporary profile, observed HTTP requests and operator-approved settings. Use assert_extension for a live check. The operator can separately enable interact_extension and reload_extension for local actions and capture_extension for sharing a tab image. With explicit operator approval in Chromium, use set_extension_overrides for temporary test settings and request failures, then reset. For a trusted directory built with an @extenshi/cli/reload plugin, opt into autoReload at session start and inspect again for fresh IDs after each build. Finish with stop_extension_session. Browser runs execute the extension on this machine and may access the network. The hosted connector cannot run them. ' +
+			'Local CLI, free: `extenshi package <dir> --browser chrome,edge,firefox` writes byte-reproducible zips plus extenshi-packages.json (sha256 per browser; refuses a placeholder Firefox add-on ID; --fix-war expands wildcard web_accessible_resources). `extenshi test smoke <zip|extenshi-packages.json> --browser chromium|edge|firefox --json` installs that exact zip and checks service worker/background start, manifest errors and console errors on popup/options pages (Playwright for Chromium/Edge, Firefox over RDP). Use --site to check isolated JS in Firefox. CLI 0.78+ also compares MAIN sources with package files and checks for matching extension CSS rules. Review skipped checks individually. `extenshi test run <zip|extenshi-packages.json> --browser chromium|edge|firefox [--scenario <file>] --json` runs the scenarios of extenshi.tests.json against that exact zip and prints one extenshi.test-cell result (Firefox supports extension, fixture and HTTPS pages with waits and checks for text, controls, rendering, manifest and extension console errors. CLI 0.77 adds click, clickControl, plain type, single select by index and same-origin frame steps with MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1. MCP 0.57 also requires EXTENSHI_MCP_INTERACT=1). `extenshi test scenarios draft <package>` presses up to 6 labelled controls per extension page, writes the control inventory to .extenshi/recon.json and evidence-quoted scenarios to extenshi.tests.draft.json; `extenshi test scenarios prompt <package>` prints a brief from which a coding agent writes extenshi.tests.agent.json plus extenshi.tests.agent.md with a mandatory "Not checked and why" section; `extenshi test scenarios migrate` turns a scenes.json into extenshi.tests.json. Drafted and agent-written scenarios run as not written by the author (evidence required, no eval or init, destructive-looking controls refused) until the author copies them into extenshi.tests.json. `--evidence` on scan, review-risk, generate-listing, test smoke and screenshots records scan / permissions / listing (per locale) / installed / screenshots (per locale and store) evidence for the project bound with `extenshi project bind` (advisory listing findings stay passed and are listed in the evidence summary); release prepare accepts extenshi-packages.json. Scan requires an API key and spends 1 scan credit. CI: the scaffold writes .github/workflows/extenshi-verify.yml and extenshi-evidence.yml; the owner configures the repository secret outside chat. CLI 0.92+ runs test matrix daily and the follow-up sends compact results with evidence ingest --matrix.',
 		urls: [docs('cli'), docs('cli-github-actions'), docs('store-policies')],
 	},
 	{
 		id: 'publishing',
 		purpose:
 			'Store credential validation, submission of the exact tested package to Chrome Web Store, Firefox Add-ons and/or Edge Add-ons, and verification of review status and the public listing.',
-		tools: ['publish_extension'],
+		tools: [
+			'prepare_store_submission',
+			'get_store_release_status',
+			'monitor_release',
+			'reconcile_store_submission',
+			'manage_store_rollout',
+			'publish_extension',
+		],
 		access:
-			'Local stdio or CLI with local store credentials; publishing access is checked. Store registration, disclosures and review are separate steps. Upload success alone does not establish a live release. ' +
+			'Local MCP checks publishing access and preflight, then needs one Dojo owner approval per store. Call publish_extension without approval_ids first, check get_approval, and supply the matching IDs only for dispatch. After a timeout, run reconcile_store_submission with that approvalId. Use manage_store_rollout for one separately approved Chrome step. For auto, keep the local client running with the step approvalId. Use monitor to inspect the gate and stop to withdraw before dispatch. Use monitor_release to compare equal windows around the first public store observation. Check version coverage before attributing reports. Store registration, disclosures and review are separate steps. Upload success alone does not establish a live release. ' +
 			'CLI: extenshi publish --stores chrome,edge,firefox (comma-separated; a subset also works, e.g. --stores firefox,edge) submits to every named store from the tested artifact. ' +
 			'Firefox/AMO adds requirements the other stores do not have: browser_specific_settings.gecko.id is required to sign a Manifest V3 add-on and should be treated as permanent once first published; ' +
 			'new add-ons submitted since 2025-11-03 must declare browser_specific_settings.gecko.data_collection_permissions; minified/bundled/transpiled code needs a source-code submission with reproducible build instructions (extenshi amo-source generates the archive and BUILD.md); and `web-ext lint` should report 0 errors before submission. ' +
@@ -332,6 +381,7 @@ const WORKFLOW = [
 			'Stage 2 — Research (optional): demand, competitors, user complaints and security findings for a small relevant set of existing extensions; gaps and constraints are recorded. Catalog reads are metered, so the credit balance matters here.',
 		relatedTools: [
 			'get_credit_balance',
+			'plan_extension_mvp',
 			'search_extensions',
 			'market_overview',
 			'get_extension',
@@ -423,8 +473,15 @@ const WORKFLOW = [
 	{
 		id: 'release',
 		actions:
-			"Stage 9 — Release: store accounts, credentials and submission access are verified; a validate-only run precedes submission where available. The tested artifact is submitted within the user's publishing authorization through local MCP, CLI or the store console. Upload, submission, approval and public-listing status are recorded separately.",
-		relatedTools: ['publish_extension'],
+			"Stage 9 — Release: a read-only preflight checks store accounts, release evidence, exact packages and submission materials before a separate owner decision. The tested artifact is submitted within the user's publishing authorization through local MCP, CLI or the store console. Upload, submission, approval and public-listing status are recorded separately.",
+		relatedTools: [
+			'prepare_store_submission',
+			'get_store_release_status',
+			'monitor_release',
+			'reconcile_store_submission',
+			'manage_store_rollout',
+			'publish_extension',
+		],
 		doneWhen:
 			'Store status and installed version are verified; pending store review is reported as pending, with artifact and source commit recorded.',
 	},
@@ -456,6 +513,17 @@ const BUILD_MAP = {
 		stop: 'npx @extenshi/cli@latest map stop: stops the server; the next start reuses its port, so open tabs and links keep working.',
 		stepLink: '<map url>#node=<step id> opens one step, for example #node=iconConcepts.',
 		step: 'npx @extenshi/cli@latest map step <step> start|progress|done|stop --agent <label>: an agent reports on a step; `done` closes the current task, and --file proof is hashed into the evidence journal. Refused while the inputs of the step are not done.',
+		brief:
+			'npx @extenshi/cli@latest map status --brief: the short JSON to read every turn (progress, needsYou, agentOwes, changed, running, next, update, cursor); --fields <a,b> and --evidence <step> add parts of the full status.',
+		confirm:
+			'npx @extenshi/cli@latest map confirm <step> --from-chat --note "<the author’s own words>": closes a task the author marks themselves (a store account, the feedback form, the declarations) on what they said in the chat; never for the modules, never on your own judgment.',
+		nothing:
+			'npx @extenshi/cli@latest map step <step> done --nothing "<what you looked at and what it showed>": closes a task that had nothing to do; the map shows it as no work done.',
+		consent:
+			'map step <step> start answers with `consent` on a step that spends the author’s credits or sends their files to Extenshi: tell the author what it sends and spends, and get a yes before running the tool.',
+		keep: 'npx @extenshi/cli@latest map step <step> keep --note "<what you redid, or why the step still stands>": takes the flag off a done step that map status lists under `changed` (what it was made from changed since it was done). Redo the work first when the change touches the step.',
+		material:
+			'npx @extenshi/cli@latest map step <step> material --note "<text>" --file <path> --url <https page>: leaves on a step what the author looks at before a task of their own (the store declarations, an account, a form): a note in their language, files the map opens (.html, .md, .txt, .json, .csv, images) and pages. A JSON list of { category, answer, reason, source } is drawn as a table. It replaces what was left before and closes nothing (report_build_step with materials). A step on the author’s choice between variants with no round offered is the agent’s move: it is listed under agentOwes with the command that offers them, not under needsYou. needsYou entries carry links (the pages the author needs), look (what the step shows them) and prepare (what an agent still has to leave there).',
 		review:
 			'npx @extenshi/cli@latest map review <step> --variant "<label>=<preview file>" (1–8, --image for thumbnails): offers the author variants to choose from on the map (iconConcepts, screenshots, listing) and prints the link to the step.',
 		wait: 'npx @extenshi/cli@latest map wait [step]: waits until the author does something on the map (answers a step, marks a task, skips, switches a module, picks a variant or asks for another round), then prints it with the cursor to wait from next (--since, --json, --timeout). On the local MCP server: get_build_map with since and waitSeconds.',
@@ -476,7 +544,7 @@ const BUILD_MAP = {
 	progress:
 		'Statuses are derived on every read, not stored: from the project files in the main checkout (manifest and the files it names, icons, builds, packages, the store folder, CI workflows); from the Dojo project the directory is bound to (owner decisions, and release evidence and readiness gates while the map server runs with an API key, refreshed every minute); and from .extenshi/build-map.json, which holds per-step progress, reviews, the offer record, the evidence journal and a log. Work on an agent branch appears once it is in the main checkout. Agents report on steps with `map step` (local stdio server: report_build_step), and the state file is written under .extenshi/build-map.lock.',
 	reviews:
-		'Visual choices (iconConcepts, screenshots, listing) are made on the map: the agent offers 1–8 variants, each a preview page or image inside the project or an https address (an `npx @extenshi/cli icon preview` page fits icons), with `map review` (request_build_review). The step then waits on the author, who opens each preview, picks one, or says what to change for another round. `map wait` returns the answer; get_build_map shows it under reviews. A pick that differs from an earlier one sends the steps built from the old pick back to run again. An agent never makes the pick for the author.',
+		'Visual choices (iconConcepts, screenshots, listing) are made on the map: the agent offers 1–8 variants, each a preview page or image inside the project or an https address (an `npx @extenshi/cli icon preview` page fits icons), with `map review` (request_build_review). A set of images is one variant: give a folder, or the screenshots.json that `extenshi screenshots` writes, and the map draws the gallery by locale or folder; with one variant the author approves it. A preview page loads nothing but itself (inline script and style, images as data: only). The step then waits on the author, who opens each preview, picks one, or says what to change for another round. `map wait` returns the answer; get_build_map shows it under reviews. A pick that differs from an earlier one sends the steps built from the old pick back to run again. An agent never makes the pick for the author.',
 	offer:
 		'Offering the map is part of the workflow; using it is the author’s choice. On an existing project the offer comes in the first reply about working on it, also when that reply recommends next steps; on a new idea, right after the idea is clear. It is one yes/no question in the author’s language that ends the reply, separate from any list of suggestions rather than one of them, and after a yes the agent runs the command itself rather than handing it to the author. The server starts only after a yes. After a no, the map comes up once more at the first visual choice (usually the icon), and after a second no it is not offered again. The answer is recorded in .extenshi/build-map.json (offer: count, acceptedAt, declinedAt): `map` records a yes and `map decline` a no, so a later agent session reads the answer instead of asking again.',
 	skills:
@@ -594,7 +662,7 @@ const STORE_MEDIA = {
 const AVAILABILITY =
 	'Tool lists describe the tools registered on THIS connection. Registration does not prove account access, remaining credits or local prerequisites. Service URLs describe where work happens; account/project access is checked live. Exact input schemas come from MCP tools/list. This guide makes no network calls.'
 
-function buildSections(registeredTools: readonly GuideTool[]) {
+function buildSections(registeredTools: readonly GuideTool[], allowed: (name: string) => boolean) {
 	const names = new Set(registeredTools.map((tool) => tool.name))
 	return {
 		tools: registeredTools.map((tool) => ({
@@ -607,14 +675,16 @@ function buildSections(registeredTools: readonly GuideTool[]) {
 				),
 			],
 		})),
-		localActions: ['scan_extension', 'publish_extension'].map((name) => ({
+		localActions: ['scan_extension', 'publish_extension'].filter(allowed).map((name) => ({
 			name,
 			availableInThisConnection: names.has(name),
 			fallback:
 				'Available through local @extenshi/mcp (stdio), or npx @extenshi/cli@latest on the machine holding the artifact. Exact commands and prerequisites: the CLI documentation.',
 			docs: docs('cli'),
 		})),
-		services: DEVELOPMENT_SERVICES.map(({ tools, ...service }) => ({
+		services: DEVELOPMENT_SERVICES.filter(
+			(service) => !service.tools.length || service.tools.some(allowed),
+		).map(({ tools, ...service }) => ({
 			...service,
 			toolsInThisConnection: tools.filter((name) => names.has(name)),
 		})),
@@ -640,7 +710,10 @@ function buildSections(registeredTools: readonly GuideTool[]) {
 				DEVELOPMENT_GUIDE_URL,
 			],
 		},
-		workflow: WORKFLOW,
+		workflow: WORKFLOW.map((stage) => ({
+			...stage,
+			relatedTools: stage.relatedTools.filter((name) => names.has(name)),
+		})),
 		buildMap: BUILD_MAP,
 		storeMedia: STORE_MEDIA,
 		handoff: [
@@ -673,10 +746,12 @@ export function resolveGuideSections(requested?: readonly string[]): GuideSectio
 export function buildDevelopmentGuide(
 	registeredTools: readonly GuideTool[],
 	requested?: readonly string[],
+	allowed: (name: string) => boolean = () => true,
 ): { schemaVersion: 2; documentation: string; availability: string } & Partial<GuideSections> &
 	Record<string, unknown> {
-	const sections = resolveGuideSections(requested)
-	const full = buildSections(registeredTools)
+	const included = (section: GuideSection) => section !== 'buildMap' || allowed('get_build_map')
+	const sections = resolveGuideSections(requested).filter(included)
+	const full = buildSections(registeredTools, allowed)
 	const base = { schemaVersion: 2 as const, documentation: DEVELOPMENT_GUIDE_URL, availability: AVAILABILITY }
 
 	if (sections.length > 0) {
@@ -689,7 +764,7 @@ export function buildDevelopmentGuide(
 			'Extenshi development lifecycle reference: idea and research, project and repository, scaffold, implementation, assets and hosted pages, server-side localization, quality and listing, store release, maintenance.',
 		toolNames: registeredTools.map((tool) => tool.name),
 		workflowStages: WORKFLOW.map(({ id, doneWhen }) => ({ id, doneWhen })),
-		contents: GUIDE_SECTIONS.map((id) => ({
+		contents: GUIDE_SECTIONS.filter(included).map((id) => ({
 			section: id,
 			summary: SECTION_SUMMARIES[id],
 			entries: Array.isArray(full[id]) ? (full[id] as readonly unknown[]).length : undefined,

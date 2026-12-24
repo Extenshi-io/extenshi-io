@@ -17,9 +17,21 @@ import {
 	EXTENSION_BACKGROUND_PATH,
 	EXTENSION_TEMPLATE_CATALOG,
 	extensionTemplateFiles,
-	extensionTemplateRequiredPermissions,
 	isExtensionTemplateId,
 } from './extension-templates.js'
+import {
+	compatible,
+	examples,
+	type Filters,
+	frameworks,
+	minimumPermissions,
+	moduleDescriptions,
+	selectedModules,
+	TEMPLATE_VERSION,
+	templateFramework,
+	templateModule,
+	templateTask,
+} from './template-catalog.js'
 
 /** Where a developer picks the same types in the UI, so the two surfaces meet. */
 export const MANIFEST_GENERATOR_URL = 'https://dojo.extenshi.io/manifest-generator'
@@ -34,13 +46,26 @@ function permissionLine(label: string, permissions: readonly string[]): string {
  * Combinations are described rather than enumerated: the four types compose, so
  * listing every pair would be sixteen entries saying the same thing about union.
  */
-export function renderExtensionTemplates(ids?: readonly string[]): string {
+export function renderExtensionTemplates(ids?: readonly string[], filters: Filters = {}): string {
 	const wanted = (ids ?? []).filter(isExtensionTemplateId)
-	const shown =
+	const selection =
 		wanted.length > 0
 			? EXTENSION_TEMPLATE_CATALOG.filter((t) => wanted.includes(t.id))
 			: EXTENSION_TEMPLATE_CATALOG
 
+	const { task, framework, browser } = filters
+	const modules = selectedModules(filters.modules)
+	const selectedIds = selection.map((t) => t.id)
+	const tasks = task ? [task] : templateTask.options
+	const stacks = framework ? [framework] : templateFramework.options
+	const variants = tasks.flatMap((id) =>
+		stacks.filter((stack) => compatible(selectedIds, stack, id, modules)).map((stack) => ({ id, stack })),
+	)
+	if (!variants.length)
+		return 'No matching starter. Choose a popup for text selection or network rules, a side panel for the AI assistant, or Vanilla JS with localization only for a content-only project.'
+	const shown = wanted.length
+		? selection
+		: selection.filter((t) => variants.some(({ id, stack }) => compatible([t.id], stack, id, modules)))
 	const lines: string[] = [
 		'# Extension types',
 		'',
@@ -57,9 +82,9 @@ export function renderExtensionTemplates(ids?: readonly string[]): string {
 			'',
 			template.summary,
 			'',
-			`- ${permissionLine('Required permissions (cannot be dropped)', template.requiredPermissions)}`,
+			`- ${permissionLine('Required permissions (cannot be dropped)', minimumPermissions([template.id], browser))}`,
 			`- ${permissionLine('Suggested, removable', template.recommendedPermissions)}`,
-			`- Manifest components: ${template.requires.join(', ')}`,
+			`- Manifest components: ${browser === 'firefox' && template.id === 'sidepanel' ? 'sidebar_action' : template.requires.join(', ')}`,
 			`- Files this type needs: ${template.emits.join(', ')}`,
 		)
 		if (template.defaultMatches && template.defaultMatches.length > 0) {
@@ -71,10 +96,40 @@ export function renderExtensionTemplates(ids?: readonly string[]): string {
 	}
 
 	lines.push(
+		`## Starter files · v${TEMPLATE_VERSION}`,
+		`Browsers — ${browser ?? 'chrome, edge, firefox'}.`,
+		`Frameworks — ${stacks
+			.filter((stack) => variants.some((v) => v.stack === stack))
+			.map((stack) => `${stack} (${frameworks[stack]})`)
+			.join(', ')}.`,
+		...tasks
+			.filter((id) => variants.some((v) => v.id === id))
+			.map((id) => {
+				const example = examples[id]
+				const required = minimumPermissions(
+					wanted.length ? selectedIds : example.surface ? [example.surface] : [],
+					browser,
+					id,
+					modules,
+				)
+				return `- ${id} · ${example.surface ?? 'any compatible combination'} — ${example.description} ${permissionLine(wanted.length ? 'Minimum for selection' : 'Minimum before additional surfaces', required)}.`
+			}),
+		...(framework === 'vanilla'
+			? []
+			: ['Framework UIs mount in a popup or side panel. Content and overlay scripts can accompany either.']),
+		'## Optional modules',
+		...(modules.length ? modules : templateModule.options).map((id) => `- ${id} — ${moduleDescriptions[id]}`),
+		'Feedback, sync and subscription need a popup or side panel. Select any combination using modules.',
+		'Project preview: `get_project_scaffold` with `preview: true` lists files without their contents. An explicit task, framework or module includes build files and an extenshi.tests.json example.',
+		'',
 		'## Rules that hold for every type',
 		'',
-		`- Every extension gets a background service worker at \`${EXTENSION_BACKGROUND_PATH}\`; startup-time registrations belong there (for example the uninstall survey URL, which the browser reads at removal time when no other extension code can run).`,
-		'- Chromium reads `side_panel.default_path` and needs the `sidePanel` permission; Firefox reads `sidebar_action` and has no such permission. Each browser build carries only the key its browser reads.',
+		`- Every extension gets a background script at \`${EXTENSION_BACKGROUND_PATH}\`; startup-time registrations belong there (for example the uninstall survey URL, which the browser reads at removal time when no other extension code can run).`,
+		browser === 'firefox'
+			? '- Firefox uses `sidebar_action.default_panel` without a panel permission.'
+			: browser
+				? '- Chromium uses `side_panel.default_path` with the `sidePanel` permission.'
+				: '- Chromium reads `side_panel.default_path` and needs the `sidePanel` permission; Firefox reads `sidebar_action` and has no such permission. Each browser build carries only the key its browser reads.',
 		'- MV3 forbids inline script: a panel or popup with its logic in a `<script>` block renders blank. Logic ships as a separate script file.',
 		'- Every path declared in the manifest has to exist in the package — a missing content script or icon makes the browser refuse the whole extension, not just that feature.',
 		'',
@@ -85,7 +140,7 @@ export function renderExtensionTemplates(ids?: readonly string[]): string {
 	if (only) {
 		lines.push('', `Full file set for this type: ${extensionTemplateFiles([only.id]).join(', ')}.`)
 		lines.push(
-			`Union of required permissions: ${extensionTemplateRequiredPermissions([only.id]).join(', ') || 'none'}.`,
+			`Union of required permissions: ${minimumPermissions([only.id], browser, task, modules).join(', ') || 'none'}.`,
 		)
 	}
 

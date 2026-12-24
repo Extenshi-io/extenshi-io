@@ -10,9 +10,9 @@
  * The TOOLS themselves live in `tools.ts` (transport-agnostic) so the sibling
  * remote OAuth server (`@extenshi/mcp-server`) reuses the exact same registry.
  * This file is just the stdio wiring: it injects deps that resolve identity
- * from the environment (one `ek_…` key) and enables ALL capabilities.
+ * from the environment (one `ek_…` key) and narrows capabilities to the selected profiles.
  *
- * Auth: an `ek_…` API key is REQUIRED. Over stdio there are no request headers,
+ * Auth: an `ek_…` API key is required for account-backed tools. Over stdio there are no request headers,
  * so the key comes from the environment (EXTENSHI_API_KEY) / `~/.extenshi`
  * config — see config.ts. The backend independently enforces the key, so this
  * is defense in depth, not the only gate.
@@ -22,18 +22,23 @@
 
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { FastMCP, FastMCPSession, UserError } from 'fastmcp'
+import { FastMCP, FastMCPSession, type FastMCPSessionAuth, UserError } from 'fastmcp'
 import { type Bff, makeBff } from './bff.js'
 import { buildMapApp, registerBuildMapApp } from './build-map-app.js'
 import { mapClient } from './build-map-store.js'
 import { readBuildMapSummary } from './build-map-summary.js'
 import { buildMapAgent } from './build-map-tools.js'
-import { BUILD_MAP_APP_TOOLS, clientShowsApps } from './build-map-ui.js'
+import { attachBuildMapApps } from './build-map-ui.js'
 import { loadConfig } from './config.js'
+import { ExtensionPreview } from './extension-preview.js'
+import { ExtensionSessions, testEndpoints } from './extension-sessions.js'
 import { instrumentMcpAnalytics } from './mcp-analytics.js'
+import { previewSharing } from './preview-sharing.js'
 import { registerSkills } from './skills.js'
 import { reportServerStarted } from './startup.js'
 import { flushTelemetry, initTelemetry } from './telemetry.js'
+import { localTesting } from './testing-tools.js'
+import { explicitDevelop, parseToolPolicy, type ToolPolicy, toolAllowed } from './tool-profiles.js'
 import {
 	type Capability,
 	getServerInstructions,
@@ -44,8 +49,21 @@ import {
 } from './tools.js'
 import { checkForUpdate } from './update-check.js'
 
+// The publisher logs progress with console.log. Reserve stdout for JSON-RPC
+// in this executable only, leaving library and hosted consumers untouched.
+console.log = console.error
+
 const require = createRequire(import.meta.url)
 const pkg = require('../package.json') as { version: string }
+
+// Only the launch arguments and the client environment control tool selection.
+let policy: ToolPolicy
+try {
+	policy = parseToolPolicy(process.argv.slice(2), process.env.EXTENSHI_MCP_PROFILES)
+} catch (error) {
+	console.error(error instanceof Error ? error.message : String(error))
+	process.exit(1)
+}
 
 initTelemetry({ surface: 'mcp', version: pkg.version })
 
@@ -64,11 +82,14 @@ function bff(): Bff {
 
 const capabilities = new Set<Capability>(['read', 'docs', 'scan', 'publish'])
 
-const server = new FastMCP({
+const server = new FastMCP<FastMCPSessionAuth>({
+	// FastMCP applies canAccess only when a session has an auth context.
+	// This flag describes the host UI. API credentials are still resolved by requireKey.
+	authenticate: async () => ({ apps: false }),
 	name: SERVER_NAME,
 	// FastMCP types `version` as a semver template literal; package.json gives a plain string.
 	version: pkg.version as `${number}.${number}.${number}`,
-	instructions: getServerInstructions(capabilities),
+	instructions: getServerInstructions(capabilities, 'api-key', policy),
 })
 
 // stdio identity is fixed (env key) — the call context is ignored. ALL four
@@ -76,7 +97,26 @@ const server = new FastMCP({
 // How this server introduces itself to the author's build map: its release and graph revision.
 const mapAs = mapClient('mcp', pkg.version)
 
+const sessions = explicitDevelop(policy)
+	? new ExtensionSessions({
+			overrideKeys: process.env.EXTENSHI_MCP_OVERRIDE_KEYS?.split(',')
+				.map((key) => key.trim())
+				.filter(Boolean),
+			endpoints: testEndpoints(process.env.EXTENSHI_MCP_TEST_ENDPOINTS),
+			pages: testEndpoints(process.env.EXTENSHI_MCP_TEST_PAGES),
+			storageKeys: process.env.EXTENSHI_MCP_STORAGE_KEYS?.split(',').map((key) => key.trim()),
+			capture: process.env.EXTENSHI_MCP_CAPTURE === '1',
+			interact: process.env.EXTENSHI_MCP_INTERACT === '1',
+		})
+	: undefined
+const preview = sessions
+	? new ExtensionPreview(undefined, cfg.apiKey ? previewSharing(cfg.bffUrl, cfg.apiKey) : undefined)
+	: undefined
 const stdioDeps: ToolDeps = {
+	policy,
+	testing: sessions
+		? { ...localTesting(process.cwd()), sessions, preview, toolVersion: pkg.version }
+		: undefined,
 	cfg: { bffUrl: cfg.bffUrl, scanUrl: cfg.scanUrl, docsUrl: cfg.docsUrl },
 	capabilities,
 	getBff: () => bff(),
@@ -90,32 +130,28 @@ const stdioDeps: ToolDeps = {
 
 registerTools(server, stdioDeps)
 // The agent skills as skill:// resources and the Skills extension (skills/list, skills/get); get_skill is the tool.
-registerSkills(server, FastMCPSession)
+registerSkills(server, FastMCPSession, policy)
 
-// The build map in the chat (MCP Apps): show_build_map draws the page, and the page calls its own three
-// tools. They write the author's answers, so they answer only a client that said it shows apps, and a
-// client that did not loses them once start() resolves (below): one that ignores their `visibility`
-// would list them to the model. On stdio the session is set up, capabilities included, before `connect`.
-let showsApps = false
-registerBuildMapApp(server, buildMapApp({ version: pkg.version, writable: () => showsApps }))
-server.on('connect', ({ session }) => {
-	showsApps = clientShowsApps(session.clientCapabilities)
-})
+if (toolAllowed('show_build_map', policy)) {
+	const writable = attachBuildMapApps(FastMCPSession)
+	registerBuildMapApp(server, buildMapApp({ version: pkg.version, writable }))
+}
 instrumentMcpAnalytics({ surface: 'mcp' })
 
-// Flush buffered telemetry on shutdown. 'beforeExit' covers the natural
-// stdin-closed exit; SIGTERM/SIGINT (the MCP client killing the server) bypass
-// it, so handle those explicitly and then exit. During a session posthog-node's
-// interval flush already drains events, so at most the last few seconds are at
-// risk. Never blocks: flushTelemetry is hard-capped (~2.5s).
+// A persistent browser keeps the event loop alive after the client disconnects.
+let closing: Promise<unknown> | undefined
+function shutdown() {
+	closing ??= Promise.allSettled([sessions?.shutdown(), preview?.shutdown(), flushTelemetry()])
+	return closing
+}
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 	process.once(signal, () => {
-		void flushTelemetry().then(() => process.exit(0))
+		void shutdown().then(() => process.exit(0))
 	})
 }
-process.once('beforeExit', () => {
-	void flushTelemetry()
-})
+process.stdin.once('end', shutdown)
+process.stdin.once('close', shutdown)
+process.once('beforeExit', shutdown)
 
 // Awaited, unlike the fire-and-forget calls around it. FastMCP's stdio `start()`
 // is genuinely async — it awaits `session.connect(transport)` and only then
@@ -127,14 +163,8 @@ process.once('beforeExit', () => {
 // served. Top-level await is available here (ESM, target ES2022).
 await server.start({ transportType: 'stdio' })
 
-// fastmcp changes a connected session's tools only once start() has resolved (then with tools/list_changed).
-if (!showsApps) server.removeTools([...BUILD_MAP_APP_TOOLS])
-
 // Reaching this line means a client actually EXECUTED the server and the stdio
-// session connected: config parsed, tools registered, transport live. That is the
-// population `mcp_installed` cannot describe — postinstall counts npm extractions,
-// most of which are ecosystem scanners that never run the binary. See
-// ./startup.ts for the measurement.
+// session connected. No code runs at npm install time.
 reportServerStarted(cfg.apiKey)
 
 // Fire-and-forget: nudge to stderr if a newer version is on npm. Never blocks

@@ -19,8 +19,8 @@
  *     chat may show data: images only (the default MCP Apps CSP).
  *
  * The answers are the author's (`via: 'map'`, who `you`), so build_map_answer
- * refuses unless the client said it shows apps, and index.ts removes all three
- * tools from a client that did not: a client that ignores `visibility` would
+ * refuses unless the client said it shows apps. All three are hidden until
+ * that capability is negotiated: a client that ignores `visibility` would
  * otherwise list them to the model.
  *
  * Local only: the hosted connector has no access to the author's files and
@@ -46,9 +46,17 @@ import {
 } from '@extenshi/contracts'
 import type { FastMCP, ResourceResult } from 'fastmcp'
 import { z } from 'zod'
-import { reviewFileOnDisk, serverSnapshot } from './build-map-agent.js'
+import {
+	mapLooks,
+	mapNotes,
+	reviewFileOnDisk,
+	reviewSetOnDisk,
+	reviewSetPath,
+	serverSnapshot,
+} from './build-map-agent.js'
 import { readFileFacts } from './build-map-files.js'
 import { buildMapPage } from './build-map-page.js'
+import { browserChecks } from './build-map-runs.js'
 import {
 	MAP_PROTOCOL,
 	projectCheckouts,
@@ -160,14 +168,19 @@ export function buildMapApp(options: {
 				const { state } = read
 				const checkouts = await projectCheckouts(home)
 				const facts = await readFileFacts(home, checkouts)
+				const view = deriveBuildMap(state, facts)
 				snapshot = {
 					protocol: MAP_PROTOCOL,
 					home,
 					project: { name: path.basename(home), ...facts.project },
 					checkouts: checkouts.length,
-					view: deriveBuildMap(state, facts),
+					view,
+					// Without a map server nothing serves the files: the page names them, and draws a declarations table.
+					look: await mapLooks(home, state, view).catch(() => ({})),
+					notes: mapNotes(state),
 					reviews: state.reviews,
 					log: state.log,
+					browserChecks: await browserChecks(home, state, view.settings, checkouts),
 					evidence: state.evidence,
 					routes: state.routes,
 					offer: state.offer,
@@ -240,7 +253,12 @@ export function buildMapApp(options: {
 					: review?.history.find((round) => round.round === ref.round)?.variants
 			const variant = variants?.find((candidate) => candidate.id === ref.variant)
 			const stored = ref.which === 'image' ? variant?.image : variant?.preview
-			const file = stored ? await reviewFileOnDisk(home, stored) : undefined
+			// A set of images without a thumbnail of its own: its first frame stands for it.
+			const first =
+				ref.which === 'image' && variant && !variant.image && reviewSetPath(variant.preview)
+					? (await reviewSetOnDisk(home, variant.preview))?.frames[0]
+					: undefined
+			const file = first ?? (stored ? await reviewFileOnDisk(home, stored) : undefined)
 			if (!file || !file.type.startsWith('image/') || file.bytes > THUMB_MAX_BYTES) return {}
 			return { src: `data:${file.type};base64,${(await readFile(file.file)).toString('base64')}` }
 		},
@@ -255,7 +273,11 @@ export function buildMapApp(options: {
 export function registerBuildMapApp(server: FastMCP, app: BuildMapApp): void {
 	// The page they belong to, and only the page may call them (MCP Apps visibility).
 	const appOnly = { ui: { resourceUri: BUILD_MAP_UI, visibility: ['app'] } }
-	const projectDir = z.string().min(1).optional()
+	const projectDir = z
+		.string()
+		.min(1)
+		.optional()
+		.describe('Project directory containing the build map. Defaults to the current directory.')
 	const json = (value: unknown) => JSON.stringify(value)
 	server.addResource({
 		uri: BUILD_MAP_UI,
@@ -275,7 +297,17 @@ export function registerBuildMapApp(server: FastMCP, app: BuildMapApp): void {
 		description: 'The build map page reads its snapshot. Called by the page only.',
 		annotations: { title: 'Build map: read for the page', readOnlyHint: true, openWorldHint: false },
 		_meta: appOnly,
-		parameters: z.object({ projectDir, since: z.string().max(64).optional() }),
+		canAccess: (auth) => auth?.apps === true,
+		parameters: z.object({
+			projectDir,
+			since: z
+				.string()
+				.max(64)
+				.optional()
+				.describe(
+					'ETag from the last snapshot. An unchanged map returns unchanged instead of the full snapshot.',
+				),
+		}),
 		execute: async (args) => json(await app.view(args.projectDir, args.since)),
 	})
 	server.addTool({
@@ -289,10 +321,15 @@ export function registerBuildMapApp(server: FastMCP, app: BuildMapApp): void {
 			openWorldHint: false,
 		},
 		_meta: appOnly,
+		canAccess: (auth) => auth?.apps === true,
 		parameters: z.object({
 			projectDir,
-			kind: z.enum(['setting', 'confirm', 'route', 'review']),
-			body: z.record(z.string(), z.unknown()),
+			kind: z
+				.enum(['setting', 'confirm', 'route', 'review'])
+				.describe('Action the author took in the build map. Determines the expected body format.'),
+			body: z
+				.record(z.string(), z.unknown())
+				.describe('Details of the action the author selected, in the format for the specified kind.'),
 		}),
 		execute: async (args) => json(await app.answer(args.projectDir, args.kind, args.body)),
 	})
@@ -301,12 +338,15 @@ export function registerBuildMapApp(server: FastMCP, app: BuildMapApp): void {
 		description: 'The build map page loads a variant thumbnail. Called by the page only.',
 		annotations: { title: 'Build map: a variant thumbnail', readOnlyHint: true, openWorldHint: false },
 		_meta: appOnly,
+		canAccess: (auth) => auth?.apps === true,
 		parameters: z.object({
 			projectDir,
-			step: z.string().min(1).max(64),
-			round: z.number().int().min(1),
-			variant: z.string().min(1).max(16),
-			which: z.enum(['image', 'preview']),
+			step: z.string().min(1).max(64).describe('Build map step that owns this set of variants.'),
+			round: z.number().int().min(1).describe('Review round number for that step, starting at 1.'),
+			variant: z.string().min(1).max(16).describe('ID of the variant in the selected review round.'),
+			which: z
+				.enum(['image', 'preview'])
+				.describe('Which file to load for the variant, the thumbnail or the preview.'),
 		}),
 		execute: async (args) => {
 			const { projectDir: dir, ...ref } = args

@@ -3,8 +3,8 @@
  *
  * Until these, the survey was editable only in Dojo: an extension renamed after
  * launch kept its old name in the survey headline, the thank-you screens and
- * their translations, and an agent could not fix it. These read, preview and
- * update one survey through the same validation the Dojo editor uses; its
+ * their translations, and an agent could not fix it. These create, read, preview
+ * and update one survey through the same validation the Dojo editor uses; its
  * translations stay with get/set_page_translations (surface `uninstall`).
  * find_brand_mentions finds the old name across every hosted text first.
  * list_uninstall_responses reads the answers the Dojo responses tab shows.
@@ -13,6 +13,14 @@
 import type { FastMCPSessionAuth, Tool, ToolParameters } from 'fastmcp'
 import { z } from 'zod'
 import type { Bff } from './bff.js'
+import {
+	confirmPrivacyChangeParam,
+	dryRunParam,
+	previewLocale,
+	projectIdParam,
+	responsesSince,
+	responsesUntil,
+} from './input-fields.js'
 import type { ToolCallContext } from './tools.js'
 import { renderCatalogPayload } from './untrusted.js'
 
@@ -87,7 +95,7 @@ export function registerUninstallFormTools(
 	fail: (err: unknown) => never,
 ): void {
 	const ids = {
-		projectId: z.string().uuid(),
+		projectId: projectIdParam,
 		formId: z.string().uuid().describe('From list_uninstall_forms.'),
 	}
 	add({
@@ -95,8 +103,8 @@ export function registerUninstallFormTools(
 		description:
 			"The project's hosted uninstall surveys: {id, name, publicCode, url, enabled, primary, responseCount, " +
 			'createdAt, updatedAt}. `primary` is the one generated setUninstallURL code points at; a survey keeps ' +
-			'its URL for life. Requires project.read. FREE.',
-		parameters: z.object({ projectId: z.string().uuid() }),
+			'its URL for life. None yet: create_uninstall_form. Requires project.read. FREE.',
+		parameters: z.object({ projectId: projectIdParam }),
 		annotations: { title: 'List uninstall surveys', ...READ_ONLY },
 		execute: async (args, context) => {
 			try {
@@ -125,6 +133,47 @@ export function registerUninstallFormTools(
 		},
 	})
 	add({
+		name: 'create_uninstall_form',
+		description:
+			'Create an uninstall survey in a project the caller owns, as the Dojo button does: same per-project limit ' +
+			'(one survey per project; over it the call is refused with DEV_PROJECT_LIMIT_UNINSTALL_FORMS), same default name and a new permanent URL. `config` is optional ' +
+			'and takes the fields of uninstallFormPatchSchema (without `name`); what it leaves out gets the defaults of a new ' +
+			'survey, and the result passes the same validation as the Dojo editor. dryRun: true returns the survey ' +
+			'as it would be stored (`form`), `changes` against a default survey, `formCount`, `limit` and ' +
+			'`limitReached`, and writes nothing. A write needs an idempotencyKey (UUID): a retry with the same ' +
+			'key returns the first survey (replayed: true) instead of a second one. Returns {formId, name, ' +
+			'publicCode, url, primary, updatedAt, changes, warnings, followUps}; point chrome.runtime.setUninstallURL at `url`. ' +
+			'askContact: true needs confirmPrivacyChange: true, since the privacy policy then has to cover email ' +
+			'collection. The survey is created at once, for an API key and for the hosted connector alike, and is ' +
+			'listed for the owner in Dojo with proposedBy. Requires hosted.write.',
+		parameters: z.object({
+			projectId: projectIdParam,
+			name: z.string().min(1).max(80).optional().describe('Dev-facing name; default is the next free one.'),
+			config: uninstallFormPatchSchema
+				.omit({ name: true })
+				.optional()
+				.describe('Initial form settings. Omitted fields use the defaults for a new form.'),
+			dryRun: dryRunParam,
+			idempotencyKey: z.string().uuid().optional().describe('Required for a write; reuse it only to retry.'),
+			confirmPrivacyChange: confirmPrivacyChangeParam,
+			proposedBy: z.string().max(120).optional().describe('Your agent/tool name, shown to the owner.'),
+		}),
+		annotations: {
+			title: 'Create an uninstall survey',
+			readOnlyHint: false,
+			idempotentHint: true,
+			destructiveHint: false,
+			openWorldHint: true,
+		},
+		execute: async (args, context) => {
+			try {
+				return JSON.stringify(await bff(context).createUninstallForm(args))
+			} catch (err) {
+				return fail(err)
+			}
+		},
+	})
+	add({
 		name: 'update_uninstall_form',
 		description:
 			'Change an uninstall survey. `patch` is partial: absent fields keep their value, null clears an ' +
@@ -141,11 +190,13 @@ export function registerUninstallFormTools(
 			'proposedBy. Requires hosted.write.',
 		parameters: z.object({
 			...ids,
-			patch: uninstallFormPatchSchema,
+			patch: uninstallFormPatchSchema.describe(
+				'Form settings to change. Unspecified fields retain their current values.',
+			),
 			expectedUpdatedAt: z.string().datetime().optional().describe('`updatedAt` from get_uninstall_form.'),
-			dryRun: z.boolean().optional(),
+			dryRun: dryRunParam,
 			idempotencyKey: z.string().uuid().optional().describe('Required for a write; reuse it only to retry.'),
-			confirmPrivacyChange: z.boolean().optional(),
+			confirmPrivacyChange: confirmPrivacyChangeParam,
 			proposedBy: z.string().max(120).optional().describe('Your agent/tool name, shown to the owner.'),
 		}),
 		annotations: {
@@ -203,8 +254,13 @@ export function registerUninstallFormTools(
 		parameters: z.object({
 			...ids,
 			expectedRevision: z.number().int().min(0).describe('`offer.revision` from get_uninstall_offer.'),
-			status: z.enum(['draft', 'active', 'paused']),
-			reasons: z.array(z.string().min(1).max(80)).max(16),
+			status: z
+				.enum(['draft', 'active', 'paused'])
+				.describe('Offer state. Active shows the offer and paused stops new offers.'),
+			reasons: z
+				.array(z.string().min(1).max(80))
+				.max(16)
+				.describe('Survey responses that trigger the offer. Use reason keys from get_uninstall_form.'),
 			items: z
 				.array(
 					z.object({
@@ -212,8 +268,11 @@ export function registerUninstallFormTools(
 						percentOff: z.number().int().min(1).max(99),
 					}),
 				)
-				.max(10),
-			discountDuration: z.enum(['first_payment', 'forever']),
+				.max(10)
+				.describe('Full list of plan SKUs and whole percentage discounts from 1 to 99.'),
+			discountDuration: z
+				.enum(['first_payment', 'forever'])
+				.describe('Apply the discount to the first payment only or to all renewals as well.'),
 			claimTtlHours: z.number().int().min(1).max(720).describe('How long a shown offer waits for the buyer.'),
 			maxRedemptions: z
 				.number()
@@ -221,7 +280,7 @@ export function registerUninstallFormTools(
 				.min(1)
 				.nullable()
 				.describe('Stop after this many purchases; null = no limit.'),
-			dryRun: z.boolean().optional(),
+			dryRun: dryRunParam,
 		}),
 		annotations: {
 			title: "Set an uninstall survey's discounted offer",
@@ -247,7 +306,7 @@ export function registerUninstallFormTools(
 			'resolved as for a visitor (an unoffered language falls back to the default; the answer says which ' +
 			'was used). Also returns previewUrl, which renders the page in a browser without counting an ' +
 			'uninstall. Records no visit and no response. Requires project.read. FREE.',
-		parameters: z.object({ ...ids, locale: z.string().max(35).optional() }),
+		parameters: z.object({ ...ids, locale: previewLocale }),
 		annotations: { title: 'Preview an uninstall survey', ...READ_ONLY },
 		execute: async (args, context) => {
 			try {
@@ -273,8 +332,8 @@ export function registerUninstallFormTools(
 		parameters: z.object({
 			...ids,
 			version: z.string().max(40).optional().describe('Extension version, or `__unknown__` for untagged.'),
-			since: z.string().datetime().optional(),
-			until: z.string().datetime().optional(),
+			since: responsesSince,
+			until: responsesUntil,
 			cursor: z.string().uuid().optional().describe('nextCursor from the previous page.'),
 			take: z.number().int().min(1).max(200).optional().describe('Page size, default 50.'),
 		}),
@@ -298,8 +357,12 @@ export function registerUninstallFormTools(
 			'where `fix` names the tool that changes that field. `skipped` lists surfaces this credential cannot ' +
 			'read. Read-only. Requires project.read. FREE.',
 		parameters: z.object({
-			projectId: z.string().uuid(),
-			terms: z.array(z.string().min(2).max(120)).min(1).max(5),
+			projectId: projectIdParam,
+			terms: z
+				.array(z.string().min(2).max(120))
+				.min(1)
+				.max(5)
+				.describe('Names or phrases to search for across project content, ignoring case.'),
 		}),
 		annotations: { title: 'Find a name in hosted pages', ...READ_ONLY },
 		execute: async (args, context) => {

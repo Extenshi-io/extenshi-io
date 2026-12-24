@@ -59,12 +59,22 @@ export interface Bff extends PayBff {
 	 */
 	setStoreListing(input: import('@extenshi/contracts').SetStoreListing): Promise<unknown>
 	importManifest(input: import('@extenshi/contracts').ManifestImport): Promise<unknown>
+	getBrowserMatrix(input: { projectId: string }): Promise<unknown>
 	getProjectWorkspace(input: { projectId: string }): Promise<unknown>
 	diffProjectWorkspace(input: import('@extenshi/contracts').WorkspacePatch): Promise<unknown>
 	patchProjectWorkspace(input: import('@extenshi/contracts').WorkspacePatch): Promise<unknown>
 	recordProjectEvidence(
 		input: Omit<import('@extenshi/contracts').Evidence, 'id' | 'recordedAt'>,
 	): Promise<unknown>
+	monitorRelease(input: {
+		projectId: string
+		store: 'chrome' | 'firefox' | 'edge'
+		version?: string
+		days?: number
+	}): Promise<unknown>
+	getStoreReleaseStatus(input: {
+		projectId: string
+	}): Promise<import('./store-release-status.js').StoreReleaseReport>
 	getReleaseReadiness(input: {
 		projectId: string
 		browser?: 'chrome' | 'firefox' | 'edge'
@@ -85,10 +95,27 @@ export interface Bff extends PayBff {
 	getCategoryTree(): Promise<unknown>
 	/** This caller's credit balances across all pools. FREE — never spends a read credit. */
 	getApiCallerBalance(): Promise<ApiCallerBalance>
-	/**
-	 * Where a change proposed through the hosted connector stands (the `approvalId` of a `pending_approval`
-	 * response). Read-only: the owner decides in Dojo, never through this call.
-	 */
+	/** Only a local developer key may propose. Review and execution stay in Dojo. */
+	proposeRegressionFix(input: Record<string, unknown>): Promise<unknown>
+	/** Local only. Propose a store action or consume its grant at dispatch. */
+	storeSubmission(input: {
+		submission: import('./submission-approval.js').Submission
+		approvalId?: string
+	}): Promise<unknown>
+	reportSubmission(input: {
+		id: string
+		outcome: 'submitted' | 'uncertain'
+		operation?: import('./reconcile-submission.js').EdgeOperation
+	}): Promise<{ recorded: boolean }>
+	rolloutControl(input: import('@extenshi/publisher').RolloutControl): Promise<unknown>
+	rolloutStep(input: import('@extenshi/publisher').RolloutStep): Promise<unknown>
+	confirmRollout(input: import('@extenshi/publisher').RolloutConfirmation): Promise<unknown>
+	submissionAttempt(input: { id: string }): Promise<unknown>
+	reconcileSubmission(input: {
+		id: string
+		evidence: import('./reconcile-submission.js').SubmissionEvidence
+	}): Promise<{ recorded: boolean }>
+	/** Read-only on either surface. Only the owner can decide in Dojo. */
 	getApproval(input: { approvalId: string }): Promise<unknown>
 	/**
 	 * Resolve a public STORE extension id (from the store URL) to the numeric
@@ -200,6 +227,16 @@ export interface Bff extends PayBff {
 	listUninstallForms(input: { projectId: string }): Promise<unknown>
 	/** One survey: config, `updatedAt`, heading + its source, translation status. */
 	getUninstallForm(input: { projectId: string; formId: string }): Promise<unknown>
+	/** A new survey under the Dojo limit, with optional first settings; dryRun / idempotencyKey. Requires hosted.write. */
+	createUninstallForm(input: {
+		projectId: string
+		name?: string
+		config?: Record<string, unknown>
+		dryRun?: boolean
+		idempotencyKey?: string
+		confirmPrivacyChange?: boolean
+		proposedBy?: string
+	}): Promise<unknown>
 	/** Partial update with dryRun / expectedUpdatedAt / idempotencyKey. Requires hosted.write. */
 	updateUninstallForm(input: {
 		projectId: string
@@ -242,6 +279,16 @@ export interface Bff extends PayBff {
 	listFeedbackForms(input: { projectId: string }): Promise<unknown>
 	/** One feedback form: config, `updatedAt`, heading + its source, translation status. */
 	getFeedbackForm(input: { projectId: string; formId: string }): Promise<unknown>
+	/** A new feedback form under the Dojo limit, with optional first settings. Requires hosted.write. */
+	createFeedbackForm(input: {
+		projectId: string
+		name?: string
+		config?: Record<string, unknown>
+		dryRun?: boolean
+		idempotencyKey?: string
+		confirmPrivacyChange?: boolean
+		proposedBy?: string
+	}): Promise<unknown>
 	/** Partial update with dryRun / expectedUpdatedAt / idempotencyKey. Requires hosted.write. */
 	updateFeedbackForm(input: {
 		projectId: string
@@ -328,6 +375,38 @@ export interface Bff extends PayBff {
 		mime: 'image/png' | 'image/jpeg' | 'image/webp'
 		dataBase64: string
 	}): Promise<unknown>
+	/**
+	 * Custom HTML pilot: the pilot user's own `ek_` key with custom_html.write (state, uploads) or
+	 * custom_html.publish (state, publish, back to the builder). `expected` is what the caller saw.
+	 */
+	getCustomHtml(input: { projectId: string }): Promise<unknown>
+	uploadCustomHomepage(input: {
+		projectId: string
+		filename: string
+		base64: string
+		expected: number
+	}): Promise<unknown>
+	publishCustomHomepage(input: {
+		projectId: string
+		version: number
+		hash: string
+		host: string
+		expected: number
+	}): Promise<unknown>
+	restoreHomepageBuilder(input: { projectId: string; expected: number }): Promise<unknown>
+	uploadCustomWelcome(input: {
+		projectId: string
+		pageId: string
+		filename: string
+		base64: string
+	}): Promise<unknown>
+	publishCustomWelcome(input: {
+		projectId: string
+		pageId: string
+		hash: string
+		expected: string | null
+	}): Promise<unknown>
+	restoreWelcomeBuilder(input: { projectId: string; pageId: string; expected: string }): Promise<unknown>
 }
 
 /** Build a BFF client from a static `ek_…` key (stdio path). */
@@ -369,10 +448,13 @@ export function makeBffWithAuth(bffUrl: string, authHeader: () => string | Promi
 		proposeDecision: (input) => client.devProject.agentProposeDecision.mutate(input),
 		setStoreListing: (input) => client.devProject.agentSetStoreListing.mutate(input),
 		importManifest: (input) => client.devProject.agentImportManifest.mutate(input),
+		getBrowserMatrix: (input) => client.devProject.agentBrowserMatrix.query(input),
 		getProjectWorkspace: (input) => client.devProject.agentGetWorkspace.query(input),
 		diffProjectWorkspace: (input) => client.devProject.agentDiffWorkspace.mutate(input),
 		patchProjectWorkspace: (input) => client.devProject.agentPatchWorkspace.mutate(input),
 		recordProjectEvidence: (input) => client.devProject.agentRecordEvidence.mutate(input),
+		monitorRelease: (input) => client.devProject.agentMonitorRelease.query(input),
+		getStoreReleaseStatus: (input) => client.devProject.agentGetStoreReleaseStatus.query(input),
 		getReleaseReadiness: (input) => client.devProject.agentReleaseReadiness.query(input),
 		connectionDiagnostics: () => client.devProject.agentConnectionDiagnostics.query(),
 		searchExtensions: (input) => client.catalog.searchExtensions.query(input),
@@ -385,6 +467,14 @@ export function makeBffWithAuth(bffUrl: string, authHeader: () => string | Promi
 		getExtendedFilterFacets: () => client.catalog.getExtendedFilterFacets.query(),
 		getCategoryTree: () => client.catalog.getCategoryTree.query(),
 		getApiCallerBalance: () => client.cli.getApiCallerBalance.query(),
+		proposeRegressionFix: (input) => client.approval.proposeRegressionFix.mutate(input),
+		storeSubmission: (input) => client.approval.storeSubmission.mutate(input),
+		rolloutControl: (input) => client.approval.rolloutControl.mutate(input),
+		rolloutStep: (input) => client.approval.rolloutStep.mutate(input),
+		confirmRollout: (input) => client.approval.confirmRollout.mutate(input),
+		submissionAttempt: (input) => client.approval.submissionAttempt.query(input),
+		reconcileSubmission: (input) => client.approval.reconcileSubmission.mutate(input),
+		reportSubmission: (input) => client.approval.reportSubmission.mutate(input),
 		getApproval: (input) => client.approval.status.query({ id: input.approvalId }),
 		resolveExtensionRef: (input) => client.catalog.resolveExtensionRef.query(input),
 		getSecuritySummaryBatch: (input) => client.security.getSecuritySummaryBatch.query(input),
@@ -402,6 +492,13 @@ export function makeBffWithAuth(bffUrl: string, authHeader: () => string | Promi
 		removeHostedPage: (input) => client.devProject.agentRemoveHostedPage.mutate(input),
 		listHostedPages: (input) => client.devProject.agentListHostedPages.query(input),
 		publishLandingPage: (input) => client.devProject.agentPublishLandingPage.mutate(input as never),
+		getCustomHtml: (input) => client.customHtml.agentState.query(input),
+		uploadCustomHomepage: (input) => client.customHtml.agentUpload.mutate(input),
+		publishCustomHomepage: (input) => client.customHtml.agentPublish.mutate(input),
+		restoreHomepageBuilder: (input) => client.customHtml.agentBuilder.mutate(input),
+		uploadCustomWelcome: (input) => client.customHtml.agentWelcomeUpload.mutate(input),
+		publishCustomWelcome: (input) => client.customHtml.agentWelcomePublish.mutate(input),
+		restoreWelcomeBuilder: (input) => client.customHtml.agentWelcomeBuilder.mutate(input),
 		getLandingPage: (input) => client.devProject.agentGetLandingPage.query(input),
 		unpublishLandingPage: (input) => client.devProject.agentUnpublishLandingPage.mutate(input),
 		draftLandingPage: (input) => client.devProject.agentDraftLandingPage.query(input),
@@ -419,6 +516,7 @@ export function makeBffWithAuth(bffUrl: string, authHeader: () => string | Promi
 		setPageTranslations: (input) => client.devProject.agentSetPageTranslations.mutate(input),
 		listUninstallForms: (input) => client.uninstallFeedback.agentListForms.query(input),
 		getUninstallForm: (input) => client.uninstallFeedback.agentGetForm.query(input),
+		createUninstallForm: (input) => client.uninstallFeedback.agentCreateForm.mutate(input),
 		updateUninstallForm: (input) => client.uninstallFeedback.agentUpdateForm.mutate(input),
 		getUninstallOffer: (input) => client.uninstallFeedback.agentGetOffer.query(input),
 		updateUninstallOffer: (input) => client.uninstallFeedback.agentUpdateOffer.mutate(input),
@@ -426,6 +524,7 @@ export function makeBffWithAuth(bffUrl: string, authHeader: () => string | Promi
 		listUninstallResponses: (input) => client.uninstallFeedback.agentListResponses.query(input),
 		listFeedbackForms: (input) => client.feedbackForm.agentListForms.query(input),
 		getFeedbackForm: (input) => client.feedbackForm.agentGetForm.query(input),
+		createFeedbackForm: (input) => client.feedbackForm.agentCreateForm.mutate(input),
 		updateFeedbackForm: (input) => client.feedbackForm.agentUpdateForm.mutate(input),
 		previewFeedbackForm: (input) => client.feedbackForm.agentPreviewForm.query(input),
 		listFeedbackResponses: (input) => client.feedbackForm.agentListResponses.query(input),

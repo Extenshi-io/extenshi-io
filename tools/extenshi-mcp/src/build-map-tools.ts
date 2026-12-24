@@ -28,6 +28,10 @@
 
 import path from 'node:path'
 import {
+	BUILD_CHANGED_HOW,
+	BuildConfirmError,
+	type BuildCredits,
+	type BuildLook,
 	type BuildMapView,
 	type BuildReview,
 	BuildRouteError,
@@ -37,8 +41,16 @@ import {
 	deriveBuildMap,
 } from '@extenshi/contracts'
 import {
+	AGENT_OWES_HOW,
+	agentOwesOf,
 	answerReview,
+	changedOf,
+	confirmFromChat,
+	consentOf,
+	keepStep,
+	leaveMaterial,
 	mapCursor,
+	mapLooks,
 	mapSkills,
 	mapUpdateNote,
 	modulesOf,
@@ -59,6 +71,7 @@ import {
 	waitForAuthor,
 } from './build-map-agent.js'
 import { readFileFacts } from './build-map-files.js'
+import { browserChecks } from './build-map-runs.js'
 import {
 	type MapClient,
 	mapSkew,
@@ -72,7 +85,11 @@ import { buildMapNext, offerState } from './build-map-summary.js'
 export type BuildStepInput = {
 	step: string
 	agent: string
-	state?: 'start' | 'progress' | 'done' | 'stop'
+	state?: 'start' | 'progress' | 'done' | 'stop' | 'keep'
+	/** With done: the task had nothing to do, and why. */
+	nothing?: string
+	/** The author's own words from the chat: closes a task they mark themselves, on their word. */
+	authorSaid?: string
 	task?: number
 	progress?: number
 	claim?: string
@@ -84,6 +101,8 @@ export type BuildStepInput = {
 	round?: number
 	/** Propose the answer to a step the author answers on the map. */
 	answer?: string
+	/** What the author looks at on the step before a task of their own: a note, files, pages. */
+	materials?: { note?: string; files?: string[]; urls?: string[] }
 }
 
 /** Reading the map as a wait for the author: what they did after `since`, for up to `waitSeconds`. */
@@ -113,6 +132,7 @@ const SNAPSHOT_WAIT_MS = 4_000
 function refusal(error: unknown): never {
 	if (
 		error instanceof BuildStepError ||
+		error instanceof BuildConfirmError ||
 		error instanceof BuildSettingError ||
 		error instanceof BuildRouteError
 	)
@@ -129,8 +149,15 @@ function reviewsOf(reviews: Record<string, BuildReview>) {
 	)
 }
 
-function summary(view: BuildMapView, reviews: Record<string, BuildReview>, url?: string) {
-	const needsYou = needsYouOf(view, reviews, url)
+function summary(
+	view: BuildMapView,
+	reviews: Record<string, BuildReview>,
+	url?: string,
+	looks?: Record<string, BuildLook>,
+) {
+	const needsYou = needsYouOf(view, reviews, url, looks)
+	const agentOwes = agentOwesOf(view)
+	const changed = changedOf(view)
 	const modules = modulesOf(view)
 	return {
 		progress: { done: view.done, active: view.active, percent: view.percent },
@@ -140,6 +167,10 @@ function summary(view: BuildMapView, reviews: Record<string, BuildReview>, url?:
 		 */
 		needsYou,
 		...(needsYou.length ? { needsYouHow: NEEDS_YOU_HOW } : {}),
+		/** Steps on the author's choice where the agent has not offered the variants yet: the agent's move. */
+		...(agentOwes.length ? { agentOwes, agentOwesHow: AGENT_OWES_HOW } : {}),
+		/** Done steps whose inputs changed since: flagged, not reopened. */
+		...(changed.length ? { changed, changedHow: BUILD_CHANGED_HOW } : {}),
 		/** The optional modules: on or off, where that comes from, what each adds; and the set in numbers. */
 		...(modules ? { modules } : {}),
 		running: view.running.map((id) => ({ id, agent: view.nodes[id]?.agent })),
@@ -199,7 +230,11 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 			}
 			const { home, running } = await place(projectDir)
 			if (running) {
-				const snapshot = running.snapshot as { view: BuildMapView; reviews?: Record<string, BuildReview> }
+				const snapshot = running.snapshot as {
+					view: BuildMapView
+					reviews?: Record<string, BuildReview>
+					look?: Record<string, BuildLook>
+				}
 				const { server } = running
 				const update = client ? mapUpdateNote(server, client) : undefined
 				return {
@@ -213,8 +248,11 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 					},
 					...(update ? { update } : {}),
 					facts: true,
+					browserChecks:
+						running.snapshot.browserChecks ??
+						(await browserChecks(home, (await readMapState(home)).state, snapshot.view.settings)),
 					cursor: (running.snapshot.log as { t?: string }[] | undefined)?.[0]?.t ?? new Date().toISOString(),
-					...summary(snapshot.view, snapshot.reviews ?? {}, running.url),
+					...summary(snapshot.view, snapshot.reviews ?? {}, running.url, snapshot.look),
 					reviews: reviewsOf(snapshot.reviews ?? {}),
 					steps: stepsOf(snapshot.view.nodes),
 				}
@@ -230,9 +268,10 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 				offer: { ...(next ? { next } : {}), ...state },
 				home,
 				facts: 'files',
+				browserChecks: await browserChecks(home, read.state, view.settings),
 				cursor: mapCursor(read.state),
 				note: NOT_RUNNING,
-				...summary(view, read.state.reviews),
+				...summary(view, read.state.reviews, undefined, await mapLooks(home, read.state, view)),
 				reviews: reviewsOf(read.state.reviews),
 				steps: stepsOf(view.nodes),
 				...(read.problem ? { problem: read.problem } : {}),
@@ -277,6 +316,61 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 		async reportStep(projectDir, input) {
 			const { dir, home, running } = await place(projectDir)
 			const view = running?.snapshot.view
+			if (input.state === 'keep') {
+				const facts = await readFileFacts(home, await projectCheckouts(home))
+				await keepStep(
+					home,
+					{ node: input.step, agent: input.agent, ...(input.note ? { note: input.note } : {}) },
+					facts,
+				).catch(refusal)
+				return { step: input.step, kept: true }
+			}
+			if (input.authorSaid !== undefined) {
+				const record = await confirmFromChat(home, {
+					node: input.step,
+					agent: input.agent,
+					words: input.authorSaid,
+					...(input.task !== undefined ? { task: input.task } : {}),
+				}).catch(refusal)
+				return {
+					step: input.step,
+					confirmed: true,
+					basis: 'author',
+					tasksDone: record?.ti ?? 0,
+					...stepTasks(input.step, record?.ti ?? 0),
+					...(running ? { url: stepUrl(running.url, input.step) } : {}),
+					shown:
+						'The map shows it like the author’s own mark, with your label as who wrote it down; they can take it back there.',
+				}
+			}
+			if (input.nothing !== undefined && (input.state ?? 'done') !== 'done')
+				throw new Error('`nothing` goes with state done: it closes a task that had nothing to do.')
+			let material: { left: unknown; url?: string; note?: string } | undefined
+			if (input.materials !== undefined) {
+				const state = await leaveMaterial(home, dir, {
+					node: input.step,
+					agent: input.agent,
+					...(input.materials.note ? { note: input.materials.note } : {}),
+					...(input.materials.files?.length ? { files: input.materials.files } : {}),
+					...(input.materials.urls?.length ? { urls: input.materials.urls } : {}),
+				}).catch(refusal)
+				material = {
+					left: state.materials?.[input.step] ?? null,
+					...(running
+						? { url: stepUrl(running.url, input.step) }
+						: {
+								note: 'The author’s map is not running, so they have no link to open: show_build_map with this step, or `npx @extenshi/cli map`.',
+							}),
+				}
+				// Materials alone: nothing else is reported.
+				if (
+					input.state === undefined &&
+					input.answer === undefined &&
+					input.choice === undefined &&
+					input.redo === undefined
+				)
+					return { step: input.step, material }
+			}
 			if (input.answer !== undefined) {
 				const state = await proposeAnswer(home, {
 					node: input.step,
@@ -323,12 +417,21 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 					...(input.task !== undefined ? { task: input.task } : {}),
 					...(input.progress !== undefined ? { progress: input.progress } : {}),
 					...(input.claim ? { claim: input.claim } : {}),
+					...(input.nothing !== undefined ? { nothing: true, claim: input.nothing } : {}),
 					...(input.note ? { note: input.note } : {}),
 					...(input.files?.length ? { files: input.files } : {}),
 					...(input.urls?.length ? { urls: input.urls } : {}),
 				},
 				view,
 			).catch(refusal)
+			// Starting a step that spends the author's credits or sends their files: what to ask them first.
+			const consent =
+				input.state === 'start'
+					? consentOf(
+							input.step,
+							(running?.snapshot.account as { credits?: BuildCredits } | undefined)?.credits,
+						)
+					: undefined
 			const step = buildNodeById(input.step)
 			const update = skewNote(running?.server)
 			// The moment an agent takes a step is when it needs the step's instructions.
@@ -341,6 +444,8 @@ export function buildMapAgent(cwd: string = process.cwd(), client?: MapClient): 
 				...stepTasks(input.step, result.record?.ti ?? 0),
 				checked: result.checked,
 				inputsChecked: Boolean(view),
+				...(material ? { material } : {}),
+				...(consent ? { consent } : {}),
 				...(skills.length ? { skills, skillsHow: SKILLS_HOW } : {}),
 				...(view ? {} : { note: NOT_RUNNING }),
 				...(update ? { update } : {}),

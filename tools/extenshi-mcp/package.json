@@ -1,7 +1,7 @@
 {
   "name": "@extenshi/mcp",
-  "version": "0.39.0",
-  "description": "Extenshi MCP server — bring the extension catalog (search, security, market research) and pre-publish scanning into your AI tools",
+  "version": "0.85.0",
+  "description": "Research browser extensions, plan work in Build Map, scan packages and prepare releases for Chrome, Firefox and Edge with your AI assistant.",
   "type": "module",
   "license": "MIT",
   "author": "extenshi.io",
@@ -59,27 +59,37 @@
     }
   },
   "files": [
-    "dist",
-    "scripts/postinstall.cjs"
+    "dist"
   ],
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
     "test": "vitest run",
-    "postinstall": "node scripts/postinstall.cjs",
     "prepublishOnly": "yarn build"
   },
   "dependencies": {
-    "@extenshi/contracts": "^0.2.18",
-    "@extenshi/publisher": "^0.11.0",
+    "@extenshi/contracts": "^0.5.0",
+    "@extenshi/publisher": "^0.13.0",
     "@posthog/mcp": "0.26.0",
     "@trpc/client": "^11.25.0",
     "@trpc/server": "^11.25.0",
+    "diff": "~8.0.2",
     "fastmcp": "^4.30.2",
+    "jsonc-parser": "^3.3.1",
+    "parse5": "^7.3.0",
+    "playwright-core": "1.65.1",
     "posthog-node": "^5.74.0",
     "undici": "^7.30.2",
     "zod": "^3.25.76",
     "zod-to-json-schema": "^3.25.2"
+  },
+  "peerDependencies": {
+    "@extenshi/cli": "*"
+  },
+  "peerDependenciesMeta": {
+    "@extenshi/cli": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^22.16.5",

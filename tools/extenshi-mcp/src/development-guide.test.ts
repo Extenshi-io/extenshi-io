@@ -8,6 +8,8 @@ import {
 	type GuideSections,
 	type GuideTool,
 } from './development-guide.js'
+import { localTesting } from './testing-tools.js'
+import { parseToolPolicy } from './tool-profiles.js'
 import { type Capability, getServerInstructions, registerTools } from './tools.js'
 
 vi.mock('./telemetry.js', async (original) => ({
@@ -20,7 +22,7 @@ interface RegisteredTool extends GuideTool {
 	execute: (args: unknown, ctx: unknown) => Promise<string>
 }
 
-function register(capabilities: Capability[]) {
+function register(capabilities: Capability[], testing = false) {
 	const tools: RegisteredTool[] = []
 	const getBff = vi.fn(() => {
 		throw new Error('Guide must not access the account')
@@ -33,6 +35,9 @@ function register(capabilities: Capability[]) {
 		{
 			cfg: { bffUrl: 'https://bff.test', scanUrl: 'https://scan.test', docsUrl: 'https://docs.test' },
 			capabilities: new Set(capabilities),
+			...(testing
+				? { testing: localTesting(process.cwd()), policy: parseToolPolicy(['--profiles=all']) }
+				: {}),
 			getBff,
 			requireApiKey,
 			// The local stdio server (the one with `scan`) also has the author's files, as in index.ts.
@@ -84,7 +89,7 @@ describe('development guide discovery contract', () => {
 	)
 
 	it('covers every registered tool in the service directory', () => {
-		const { tools } = register(['read', 'docs', 'scan', 'publish'])
+		const { tools } = register(['read', 'docs', 'scan', 'publish'], true)
 		const mapped = new Set(DEVELOPMENT_SERVICES.flatMap((service) => [...service.tools]))
 		expect([...mapped].sort()).toEqual(tools.map((tool) => tool.name).sort())
 	})
@@ -113,7 +118,7 @@ describe('development guide discovery contract', () => {
 	})
 
 	it.skipIf(!inMonorepo)('keeps public reference tables complete as the registry grows', () => {
-		const { tools } = register(['read', 'docs', 'scan', 'publish'])
+		const { tools } = register(['read', 'docs', 'scan', 'publish'], true)
 		for (const file of ['docs/src/app/developers/mcp/page.mdx', 'tools/extenshi-mcp/README.md']) {
 			const text = readFileSync(resolve(__dirname, '../../..', file), 'utf8')
 			const documented = new Set([...text.matchAll(/^\| `([a-z_]+)` \|/gm)].map((match) => match[1]))

@@ -36,7 +36,11 @@ const toolCall = () => ({
 })
 
 /** Fresh module per test: installation is once-per-process by design. */
-async function install(opts: { surface: string; perSessionConsent?: boolean }) {
+async function install(opts: {
+	surface: string
+	perSessionConsent?: boolean
+	sessionClass?: { prototype: object }
+}) {
 	vi.resetModules()
 	instrument.mockClear()
 	useSessionConsent.mockClear()
@@ -44,8 +48,19 @@ async function install(opts: { surface: string; perSessionConsent?: boolean }) {
 	FakeSession.prototype.updateAuth = () => {}
 	const { instrumentMcpAnalytics } = await import('./mcp-analytics.js')
 	instrumentMcpAnalytics(opts)
-	const session = new FakeSession()
-	await session.connect()
+	const { rememberRequestAuth } = await import('./session-telemetry.js')
+	const SessionClass = (opts.sessionClass ?? FakeSession) as typeof FakeSession
+	const session = new SessionClass()
+	/** Stands in for the HTTP transport: mcp-proxy hands it each raw request. */
+	const transport = {
+		handled: [] as unknown[],
+		handleRequest: undefined as unknown as (request: unknown) => string,
+	}
+	transport.handleRequest = function (this: unknown, request: unknown) {
+		transport.handled.push([this, request])
+		return 'handled'
+	}
+	await session.connect(transport)
 	const [server, , options] = instrument.mock.calls[0]
 	const prepare = (event = toolCall()) => ({
 		...event,
@@ -54,6 +69,8 @@ async function install(opts: { surface: string; perSessionConsent?: boolean }) {
 	})
 	return {
 		session,
+		transport,
+		rememberRequestAuth,
 		server,
 		options,
 		prepare,
@@ -129,6 +146,84 @@ describe('instrumentMcpAnalytics', () => {
 			const other = new FakeSession()
 			other.updateAuth({ telemetry: true })
 			expect(beforeSend(toolCall())).toBeNull()
+		})
+
+		describe('on a stateless server, where no updateAuth ever arrives', () => {
+			it('takes consent from the auth the host recorded for the request being handled', async () => {
+				const { transport, rememberRequestAuth, beforeSend } = await install({
+					surface: 'mcp-remote',
+					perSessionConsent: true,
+				})
+				const request = {}
+				rememberRequestAuth(request, { userId: 'u1', telemetry: true })
+				expect(beforeSend(toolCall())).toBeNull() // not before the request reaches the transport
+
+				expect(transport.handleRequest(request)).toBe('handled')
+				expect(transport.handled).toEqual([[transport, request]])
+				expect((beforeSend(toolCall()) as { distinct_id: string }).distinct_id).toBe('u1')
+			})
+
+			it('stays closed for a recorded refusal, an unrecorded request and another request', async () => {
+				const { transport, rememberRequestAuth, beforeSend } = await install({
+					surface: 'mcp-remote',
+					perSessionConsent: true,
+				})
+				const declined = {}
+				rememberRequestAuth(declined, { userId: 'u1', telemetry: false })
+				transport.handleRequest(declined)
+				expect(beforeSend(toolCall())).toBeNull()
+
+				rememberRequestAuth({}, { userId: 'u2', telemetry: true }) // someone else's request
+				transport.handleRequest({})
+				expect(beforeSend(toolCall())).toBeNull()
+				expect(transport.handled).toHaveLength(2)
+			})
+
+			it('still hands the request over when applying the auth throws', async () => {
+				const { session, transport, rememberRequestAuth, beforeSend } = await install({
+					surface: 'mcp-remote',
+					perSessionConsent: true,
+				})
+				session.updateAuth = () => {
+					throw new Error('session refused the auth')
+				}
+				const request = {}
+				rememberRequestAuth(request, { userId: 'u1', telemetry: true })
+				expect(transport.handleRequest(request)).toBe('handled')
+				expect(beforeSend(toolCall())).toBeNull()
+			})
+
+			it('leaves the transport of a local server alone', async () => {
+				const { transport, rememberRequestAuth, beforeSend } = await install({ surface: 'mcp' })
+				const request = {}
+				rememberRequestAuth(request, { userId: 'u1', telemetry: true })
+				transport.handleRequest(request)
+				// Local stdio never identifies an account, recorded auth or not.
+				expect((beforeSend(toolCall()) as { distinct_id: string }).distinct_id).toBe('install-id')
+			})
+		})
+
+		it('instruments the session class the host passes, not the one this package resolves', async () => {
+			class HostSession extends FakeSession {}
+			HostSession.prototype.connect = async () => {}
+			HostSession.prototype.updateAuth = () => {}
+			const { session, server, beforeSend } = await install({
+				surface: 'mcp-remote',
+				perSessionConsent: true,
+				sessionClass: HostSession,
+			})
+			expect(session).toBeInstanceOf(HostSession)
+			expect(server).toBe(session.server)
+			session.updateAuth({ userId: 'u1', telemetry: true })
+			expect(beforeSend(toolCall())).not.toBeNull()
+		})
+
+		it('reports only a session ID the server could have issued', async () => {
+			const { session, options } = await install({ surface: 'mcp-remote', perSessionConsent: true })
+			session.sessionId = 'caller-chosen text'
+			expect(options.eventProperties()).not.toHaveProperty('mcp_session_id')
+			session.sessionId = '0b6f7c1e-4a53-4d0e-9c27-5f1a8e3d9b42'
+			expect(options.eventProperties()).toMatchObject({ mcp_session_id: session.sessionId })
 		})
 
 		it('keeps a pending event for repeated same-account auth and drops it after a consent revision', async () => {

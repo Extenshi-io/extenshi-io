@@ -83,24 +83,21 @@ function parseDotEnv(raw: string): Record<string, string> {
 	return out
 }
 
-/** Load a local `.env` into process.env without overriding real env. Fail-soft. */
-function loadDotEnv(cwd: string = process.cwd()): void {
+// Read only the key. A project's .env must never set browser executables,
+// driver trust, allowed hosts or any other process-wide startup policy.
+function projectKey(): string | undefined {
 	try {
-		const parsed = parseDotEnv(fs.readFileSync(path.join(cwd, '.env'), 'utf8'))
-		for (const [key, value] of Object.entries(parsed)) {
-			if (process.env[key] === undefined) process.env[key] = value
-		}
+		return parseDotEnv(fs.readFileSync(path.join(process.cwd(), '.env'), 'utf8')).EXTENSHI_API_KEY
 	} catch {
-		// No .env or unreadable — non-fatal.
+		return undefined
 	}
 }
 
 export function loadConfig(): ResolvedConfig {
-	loadDotEnv()
 	const file = readConfigFile()
 
 	return {
-		apiKey: process.env.EXTENSHI_API_KEY ?? file.apiKey ?? null,
+		apiKey: process.env.EXTENSHI_API_KEY ?? projectKey() ?? file.apiKey ?? null,
 		// Endpoints are compiled-in constants — never overridden by env/config.
 		bffUrl: BFF_URL,
 		scanUrl: SCAN_URL,

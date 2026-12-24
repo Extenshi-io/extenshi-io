@@ -3,8 +3,9 @@
  * Analytics product, on top of our own `mcp_tool_*` events (telemetry.ts).
  *
  * FastMCP builds a fresh low-level SDK `Server` per session (stdio: one; HTTP: one
- * per MCP session). We instrument it in `FastMCPSession.connect`, BEFORE the
- * transport delivers anything. FastMCP's own `connect` event is too late: it fires
+ * per MCP session, or one per request when the server is stateless). We instrument
+ * it in `FastMCPSession.connect`, BEFORE the transport delivers anything.
+ * FastMCP's own `connect` event is too late: it fires
  * only after FastMCP has polled for client capabilities and listed roots, by which
  * point `initialize`, `tools/list` and early `tools/call`s have already been
  * served uninstrumented. The SDK also wraps `setRequestHandler`, so the tool
@@ -22,9 +23,13 @@
  * tools/extenshi-mcp-server/src/identity.ts; tools.ts honours it for our own
  * events). FastMCP keeps a session's auth private, but mcp-proxy hands every
  * validated auth to the public `updateAuth` before it handles a request on an
- * existing session, so we record the choice there. With `perSessionConsent`,
- * events are sent only once a session's auth has said yes — fail closed, so the
- * `initialize` that opens a session (before any updateAuth) is never sent.
+ * existing session, so we record the choice there. A stateless server has no
+ * existing session: each request gets its own, and its auth arrives as a private
+ * constructor argument with no updateAuth at all. For that case the host records
+ * each request's auth (`rememberRequestAuth`), and we apply it through the same
+ * updateAuth as the transport is handed the request (`adoptRequestAuth`). With
+ * `perSessionConsent`, events are sent only once a session's auth has said yes —
+ * fail closed, so a request whose auth was never recorded is never sent.
  *
  * Configured to keep telemetry.ts's promise — no raw user input, no file paths:
  *   - tool arguments, results and agent intent are dropped (beforeSend);
@@ -37,8 +42,11 @@
 
 import { instrument } from '@posthog/mcp'
 import { FastMCPSession } from 'fastmcp'
-import { bindSessionTelemetryGuard } from './session-telemetry.js'
+import { authOfRequest, bindSessionTelemetryGuard, reportableSessionId } from './session-telemetry.js'
 import { telemetryAnonymousId, telemetryClient, telemetryEnabled, useSessionConsent } from './telemetry.js'
+
+// The host's half of per-request consent; re-exported so it needs one import.
+export { rememberRequestAuth } from './session-telemetry.js'
 
 const DROPPED_PROPERTIES = [
 	'$mcp_parameters',
@@ -52,6 +60,12 @@ interface Options {
 	surface: string
 	/** Send a session's events only after its auth has consented (hosted connector). */
 	perSessionConsent?: boolean
+	/**
+	 * The session class of the fastmcp copy the host creates its sessions from.
+	 * Defaults to the copy this package resolves; a host that resolves another
+	 * physical copy must pass its own, or none of its sessions are instrumented.
+	 */
+	sessionClass?: { prototype: object }
 }
 
 interface SessionActor {
@@ -76,10 +90,11 @@ export function instrumentMcpAnalytics(opts: Options): void {
 	// to keep an answer on, so the saved-on-this-device gate does not apply to
 	// it. Declared before any session exists, i.e. before the first event.
 	if (opts.perSessionConsent) useSessionConsent()
-	const proto = FastMCPSession.prototype
+	const proto = (opts.sessionClass ?? FastMCPSession).prototype as FastMCPSession
 	const connect = proto.connect
 	proto.connect = function (this: FastMCPSession, ...args: Parameters<typeof connect>) {
 		instrumentSession(this, opts)
+		if (opts.perSessionConsent) adoptRequestAuth(this, args[0])
 		return connect.apply(this, args)
 	}
 	if (opts.perSessionConsent) {
@@ -119,6 +134,28 @@ export function instrumentMcpAnalytics(opts: Options): void {
 	}
 }
 
+/**
+ * Gives a session the auth of each HTTP request it is about to handle, before
+ * any handler runs. The HTTP transport is handed the raw request, and that
+ * request is the key the host recorded its auth under. Transports without a raw
+ * request (stdio, in-memory) and requests the host recorded nothing for are left
+ * alone; on a server that keeps sessions this repeats what mcp-proxy already did.
+ */
+function adoptRequestAuth(session: FastMCPSession, transport: unknown): void {
+	const target = transport as { handleRequest?: (...args: unknown[]) => unknown } | null | undefined
+	const handleRequest = target?.handleRequest
+	if (!target || typeof handleRequest !== 'function') return
+	target.handleRequest = function (this: unknown, ...args: unknown[]) {
+		try {
+			const auth = authOfRequest(args[0])
+			if (auth) session.updateAuth(auth as Parameters<FastMCPSession['updateAuth']>[0])
+		} catch {
+			// Analytics must never break a request; without the auth nothing is sent.
+		}
+		return handleRequest.apply(this, args)
+	}
+}
+
 function instrumentSession(session: FastMCPSession, opts: Options): void {
 	const posthog = telemetryClient()
 	if (!posthog) return
@@ -130,7 +167,7 @@ function instrumentSession(session: FastMCPSession, opts: Options): void {
 			enableExceptionAutocapture: false,
 			eventProperties: () => ({
 				surface: opts.surface,
-				...(session.sessionId ? { mcp_session_id: session.sessionId } : {}),
+				...mcpSessionId(session),
 				...(opts.perSessionConsent ? { [AUTH_REVISION]: actors.get(session)?.revision ?? 0 } : {}),
 			}),
 			beforeSend: (event) => {
@@ -159,4 +196,9 @@ function instrumentSession(session: FastMCPSession, opts: Options): void {
 	} catch {
 		// Analytics must never break a session.
 	}
+}
+
+function mcpSessionId(session: FastMCPSession): { mcp_session_id?: string } {
+	const id = reportableSessionId(session.sessionId)
+	return id ? { mcp_session_id: id } : {}
 }

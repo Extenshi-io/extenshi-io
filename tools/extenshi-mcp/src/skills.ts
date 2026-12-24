@@ -24,6 +24,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { BUNDLED_SKILLS } from './generated/skills.js'
+import { skillAllowed, type ToolPolicy } from './tool-profiles.js'
 
 export const SKILLS_EXTENSION = 'io.modelcontextprotocol/skills'
 
@@ -124,13 +125,17 @@ export function skillText(name: string): string | undefined {
 	return BUNDLED_SKILLS.find((skill) => skill.name === name)?.files[0]?.text
 }
 
-export function listSkills(): { resultType: 'complete'; skills: readonly SkillEntry[] } {
+export function listSkills(policy?: ToolPolicy): { resultType: 'complete'; skills: readonly SkillEntry[] } {
 	// One page: an entry is never split, and eighteen of them need no cursor.
-	return { resultType: 'complete', skills: SKILL_ENTRIES }
+	return {
+		resultType: 'complete',
+		skills: SKILL_ENTRIES.filter((entry) => skillAllowed(String(entry.frontmatter.name), policy)),
+	}
 }
 
-export function getSkill(uri: unknown): { resultType: 'complete'; skill: SkillEntry } {
-	const skill = typeof uri === 'string' ? SKILL_ENTRIES.find((entry) => entry.uri === uri) : undefined
+export function getSkill(uri: unknown, policy?: ToolPolicy): { resultType: 'complete'; skill: SkillEntry } {
+	const skill =
+		typeof uri === 'string' ? listSkills(policy).skills.find((entry) => entry.uri === uri) : undefined
 	if (!skill) {
 		// The SDK sends an error's own integer `code`; any other throw becomes an internal error.
 		throw Object.assign(new Error(`Not a skill of this server: ${String(uri)}`), { code: INVALID_PARAMS })
@@ -169,8 +174,9 @@ export interface SessionClass {
 const ATTACHED = Symbol.for('extenshi.mcp.skills-extension')
 
 /** Registers every skill file as a `skill://` resource. Call before `server.start()`. */
-export function addSkillResources(server: ResourceServer): void {
+export function addSkillResources(server: ResourceServer, policy?: ToolPolicy): void {
 	for (const file of SKILL_FILES) {
+		if (!skillAllowed(file.name.split('/')[0], policy)) continue
 		server.addResource({
 			uri: file.uri,
 			name: file.name,
@@ -192,22 +198,26 @@ const getRequest = z.object({
 })
 
 /** Makes every session of `sessionClass` declare the Skills extension and answer `skills/list` and `skills/get`. */
-export function attachSkillsExtension(sessionClass: SessionClass): void {
+export function attachSkillsExtension(sessionClass: SessionClass, policy?: ToolPolicy): void {
 	const prototype = sessionClass.prototype as SessionPrototype & { [ATTACHED]?: true }
 	if (prototype[ATTACHED]) return
 	const connect = prototype.connect
 	prototype.connect = function (...args) {
 		// No directoryRead: resources/directory/read is not served, and every file is in the listing.
 		this.server.registerCapabilities({ extensions: { [SKILLS_EXTENSION]: {} } })
-		this.server.setRequestHandler(listRequest, () => listSkills())
-		this.server.setRequestHandler(getRequest, (request) => getSkill(request.params?.uri))
+		this.server.setRequestHandler(listRequest, () => listSkills(policy))
+		this.server.setRequestHandler(getRequest, (request) => getSkill(request.params?.uri, policy))
 		return connect.apply(this, args)
 	}
 	prototype[ATTACHED] = true
 }
 
 /** Both halves at once: the `skill://` resources and the extension. Call before `server.start()`. */
-export function registerSkills(server: ResourceServer, sessionClass: SessionClass): void {
-	addSkillResources(server)
-	attachSkillsExtension(sessionClass)
+export function registerSkills(
+	server: ResourceServer,
+	sessionClass: SessionClass,
+	policy?: ToolPolicy,
+): void {
+	addSkillResources(server, policy)
+	attachSkillsExtension(sessionClass, policy)
 }

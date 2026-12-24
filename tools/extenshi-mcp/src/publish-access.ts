@@ -20,6 +20,8 @@ export interface PublishAccessRequest {
 
 export interface PublishAccessResult {
 	allowed: boolean
+	/** Only a positive gate response confirms access during preflight. Legacy publishing still fails open. */
+	confirmed?: boolean
 	message?: string
 }
 
@@ -43,11 +45,11 @@ export async function checkPublishAccess(req: PublishAccessRequest): Promise<Pub
 		})
 		if (!res.ok) return { allowed: true }
 
-		const data = (await res.json()) as { allowed?: boolean; message?: string }
+		const data = (await res.json()) as { allowed?: boolean; message?: string; reason?: string }
 		if (data.allowed === false) {
 			return { allowed: false, message: data.message ?? FALLBACK_DENIED_MESSAGE }
 		}
-		return { allowed: true }
+		return { allowed: true, confirmed: data.allowed === true && data.reason === 'flag-on' }
 	} catch {
 		return { allowed: true }
 	} finally {

@@ -624,6 +624,8 @@ button { font: inherit; color: inherit; }
 .chip.you i { background: var(--primary); animation: blink 1.4s ease-in-out infinite; }
 .chip.you[disabled] { opacity: .5; cursor: default; }
 .chip.you[disabled] i { animation: none; }
+.chip.changed { cursor: pointer; }
+.chip.changed i { background: var(--primary); }
 .chip.conn i { background: var(--fg-3); }
 .chip.conn.live i { background: var(--ok); }
 .chip.conn.wait i { background: var(--warn); animation: blink 1.4s ease-in-out infinite; }
@@ -781,6 +783,14 @@ h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-t
 .todos li.wait { background: var(--primary-soft); }
 .todos li .who { margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--fg-3); white-space: nowrap; padding-top: 3px; }
 .todos li.wait .who { color: var(--primary); }
+.todos li.none .m { background: transparent; border-color: var(--line-2); border-style: dashed; }
+.todos li.none .m svg { display: none; }
+.todos li.none > span:nth-child(2) { color: var(--fg-2); }
+.other { display: flex; flex-direction: column; gap: 8px; }
+.other .fold { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--fg-2); cursor: pointer; }
+.other .fold:hover { color: var(--fg); }
+.other .fold i { display: inline-block; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .12s; }
+.other .fold[aria-expanded="true"] i { transform: rotate(45deg); }
 .todos li.done span, .todos li.done .who { color: var(--fg-2); }
 .deps { display: flex; flex-wrap: wrap; gap: 6px; }
 .dep { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); font-size: 12px; cursor: pointer; }
@@ -817,6 +827,23 @@ h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .09em; text-t
 .ask a { color: var(--fg); }
 .ask .tolist { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
 .ask .tolist b { font-weight: 600; }
+.ask .say { border-left: 3px solid var(--primary); padding: 2px 0 2px 10px; display: flex; flex-direction: column; gap: 2px; }
+.ask .say > span { font-size: 11.5px; color: var(--fg-3); }
+.ask .say p { color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask .links, .ask .look { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.ask .links li, .ask .look li { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ask .links a, .ask .look a { font-weight: 600; overflow-wrap: anywhere; }
+.ask .links span, .ask .look .sub { font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
+.ask .look code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.ask .look .flag { align-self: flex-start; font-size: 11.5px; font-weight: 600; background: var(--warn-soft); border-radius: 6px; padding: 1px 6px; color: var(--fg); }
+.ask .decl { list-style: none; margin: 4px 0 0; padding: 0; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; font-size: 12.5px; }
+.ask .decl li { padding: 8px 10px; border-bottom: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 3px; }
+.ask .decl li:last-child { border-bottom: 0; }
+.ask .decl .top { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; }
+.ask .decl .top b { font-weight: 600; overflow-wrap: anywhere; }
+.ask .decl .ans { flex: none; font-weight: 600; border: 1px solid var(--line-2); border-radius: 6px; padding: 0 6px; }
+.ask .decl p { font-size: 12.5px; }
+.ask .decl .src { font-family: var(--font-mono); font-size: 11px; color: var(--fg-3); overflow-wrap: anywhere; }
 .variants { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
 .variant { border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel); padding: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .variant.picked { border-color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
@@ -894,6 +921,7 @@ const BODY = `<div class="app">
 			<span class="chip done"><i></i><span id="cDone">0 / 0 done</span></span>
 			<span class="chip run"><i></i><span id="cRun">0 running</span></span>
 			<button class="chip you" id="cYou" title="Jump to the next step waiting on you" disabled><i></i><span id="cYouT">0 need you</span></button>
+			<button class="chip changed" id="cChanged" title="Jump to the next done step whose inputs changed since" hidden><i></i><span id="cChangedT"></span></button>
 			<span class="chip conn wait" id="cConn" title="Connection to the local map server"><i></i><span id="cConnT">connecting</span></span>
 		</div>
 		<div class="controls">
@@ -950,6 +978,8 @@ var snap = null, selected = null, hovered = null, showInactive = true, edgeEls =
 // The author's write (a mark, or a route): in flight (or saved, until the snapshot shows it), and the last failure.
 // What the author typed belongs to the step (and task) it was typed for: another step never sends it.
 var pending = null, writeError = null, drafts = {};
+// The less common ways through a step (skipping it) stay folded until asked for; a skip a store asks about is confirmed.
+var otherOpen = {}, skipAsk = null;
 // A sign-in the author started (until the snapshot shows its new state), and why it did not start.
 var loginWait = null, loginError = '';
 var NOUNS = { scan: 'scans', read: 'catalog reads', icon: 'icon generations' };
@@ -1075,6 +1105,9 @@ function render() {
 	$('cRun').textContent = view.running.length + ' running';
 	$('cYouT').textContent = view.needsYou.length + ' need' + (view.needsYou.length === 1 ? 's' : '') + ' you';
 	$('cYou').disabled = view.needsYou.length === 0;
+	var moved = view.changed || [];
+	$('cChanged').hidden = moved.length === 0;
+	$('cChangedT').textContent = moved.length + ' changed since done';
 	var p = snap.project || {};
 	var name = [p.name || 'Unnamed extension', p.version].filter(Boolean).join(' · ');
 	$('projName').textContent = name;
@@ -1117,16 +1150,42 @@ function whereList(where) {
 function whyDone(id, v) {
 	if (v.status !== 'done') return '';
 	if (v.fact) return '<div class="why b-' + esc(v.basis || 'project') + '"><span class="basis">' + esc(v.local ? 'Checked by the map' : BASIS_LABEL[v.basis] || BASIS_LABEL.project) + '</span><p>' + esc(v.fact) + '</p>' + whereList(v.where) + '</div>';
-	var entry = journal(id).filter(function (e) { return !e.revoked && (v.route === 'self' ? e.route === 'self' : !e.route) && (e.basis === 'author' || e.basis === 'agent'); })[0];
+	var entry = journal(id).filter(function (e) { return !e.browserRun && !e.revoked && (v.route === 'self' ? e.route === 'self' : !e.route) && (e.basis === 'author' || e.basis === 'agent'); })[0];
 	var answered = v.route === 'self' && byId[id].manual && byId[id].manual.answer;
-	if (entry) return '<div class="why b-' + esc(entry.basis) + '"><span class="basis">' + esc(answered ? 'Your answer' : BASIS_LABEL[entry.basis]) + (entry.basis === 'agent' && entry.who ? ' · ' + esc(entry.who) : '') + (entry.checked ? ' · checked' : '') + '</span><p>' + esc(entry.claim) + '</p>' + (entry.note ? '<p class="note">' + esc(entry.note) + '</p>' : '') + whereList(entry.where) + '</div>';
+	if (entry) return '<div class="why b-' + esc(entry.basis) + '"><span class="basis">' + esc(answered ? 'Your answer' : entry.recorded ? 'On your word in the chat' : BASIS_LABEL[entry.basis]) + (entry.basis === 'agent' && entry.who ? ' · ' + esc(entry.who) : '') + (entry.recorded ? ' · written down by ' + esc(entry.recorded) : '') + (entry.outcome === 'none' ? ' · nothing to do' : '') + (entry.checked ? ' · checked' : '') + '</span><p>' + esc(entry.claim) + '</p>' + (entry.note ? '<p class="note">' + esc(entry.note) + '</p>' : '') + whereList(entry.where) + '</div>';
 	if (v.basis === 'agent') return '<div class="why unknown"><span class="basis">Agent report</span><p>' + esc(v.agent || 'An agent') + ' reported the step done without saying how it checked.</p></div>';
 	return '<div class="why unknown"><p>Done before the map kept a record of why.</p></div>';
 }
+function browserResults(id) {
+ var checks = snap && snap.browserChecks;
+ if (!checks || (id !== 'matrix' && id !== 'build')) return '';
+ var rows = checks.rows.filter(function (r) { return r.latest && ((id === 'matrix') === (r.mode === 'run')); });
+ var pending = id === 'matrix' ? checks.missing : checks.missingSmoke;
+ var missing = pending && pending.length ? '<p class="note">Still to check: ' + esc(pending.join(', ')) + '</p>' : '';
+ if (!rows.length && !missing) return '';
+ return '<div class="sec"><h3>Local browser checks</h3>' + missing + '<ul class="hist">' + rows.map(function (r) {
+  var name = {chrome:'Chrome',firefox:'Firefox',edge:'Edge'}[r.browser] || r.browser;
+  var title = [name, r.version, r.channel === 'unknown' ? '' : r.channel].filter(Boolean).join(' ');
+  if (r.mode === 'smoke') title += ' · smoke';
+  var status = r.previous && r.previous.status !== r.status ? r.previous.status + ' → ' + r.status : r.status;
+  if (r.reasons.length) status += ' · stale';
+  else if (r.only.length) status += ' · partial';
+  var reasons = r.reasons.slice();
+  if (r.previous && r.previous.sha256 !== r.sha256) reasons.push('Previous ZIP ' + r.previous.sha256.slice(0,12));
+  if (r.only.length) reasons.push('selection only: ' + r.only.join(', '));
+  if (r.skipped) reasons.push('skipped: ' + r.skipped);
+  if (r.unsupported) reasons.push('unsupported: ' + r.unsupported);
+  var issue = r.issues[0];
+  if (issue) reasons.push([issue.id, issue.type, issue.status].filter(Boolean).join(' '));
+  return '<li><span class="t">' + esc(ago(r.at)) + '</span><div><span><b>' + esc(title) + '</b> · ' + esc(status) + '</span>' +
+   (reasons.length ? '<span class="note">' + esc(reasons.join(' · ')) + '</span>' : '') +
+   '<span class="note">' + esc(r.source + ' · ZIP ' + r.sha256.slice(0,12)) + '</span>' + whereList([{file:r.report,sha256:r.reportHash}]) + '</div></li>';
+ }).join('') + '</ul></div>';
+}
 function historyLine(e) {
 	if (e.basis === 'author' && e.route === 'skip') return '<li class="' + (e.revoked ? 'revoked' : '') + '"><span class="t">' + esc(ago(e.t)) + '</span><div><span><b>' + (e.revoked ? 'you took the skip back' : 'you skipped this step') + '</b></span></div></li>';
-	var what = e.basis === 'author' ? (e.route === 'self' ? (e.revoked ? 'you took it back' : 'you did it yourself') : e.revoked ? 'you took the mark back' : 'you marked done')
-		: e.basis === 'agent' ? esc(e.who) + (e.revoked ? ' withdrew' : ' reported')
+	var what = e.basis === 'author' ? (e.route === 'self' ? (e.revoked ? 'you took it back' : 'you did it yourself') : e.recorded ? esc(e.recorded) + (e.revoked ? ' took back what it wrote down on your word' : ' wrote down on your word') : e.revoked ? 'you took the mark back' : 'you marked done')
+		: e.basis === 'agent' ? esc(e.who) + (e.revoked ? ' withdrew' : e.outcome === 'none' ? ' found nothing to do' : ' reported')
 		: e.basis === 'dojo' ? (e.revoked ? 'no longer in Dojo' : 'Dojo shows')
 		: (e.revoked ? 'no longer in the files' : 'found in the files');
 	return '<li class="' + (e.revoked ? 'revoked' : '') + '"><span class="t">' + esc(ago(e.t)) + '</span><div><span><b>' + what + '</b> ' + esc(e.claim) + '</span>' + (e.note ? '<span class="note">' + esc(e.note) + '</span>' : '') + (e.revoked ? '' : whereList(e.where)) + '</div></li>';
@@ -1140,11 +1199,13 @@ function renderPanel(id) {
 	$('pTitle').textContent = n.label;
 	$('pSub').textContent = cluster.name + ' · ' + (n.actor === 'you' ? 'needs your decision' : 'agent step');
 	var h = '';
-	h += '<div class="status"><span class="pill st-' + st + '">' + (st === 'running' ? '<span class="sp"></span>' : '<span class="dot"></span>') + (v.route === 'skip' ? 'Skipped' : v.skippedBy ? 'Off' : STATUS_LABEL[st]) + '</span>';
+	h += '<div class="status"><span class="pill st-' + st + '">' + (st === 'running' ? '<span class="sp"></span>' : '<span class="dot"></span>') + (v.route === 'skip' ? 'Skipped' : v.skippedBy ? 'Off' : v.owes && st === 'ready' ? 'Waiting on the agent' : STATUS_LABEL[st]) + '</span>';
 	if (v.redo && st !== 'done') h += '<span class="pill warn">re-run queued</span>';
 	if (v.stalled) h += '<span class="pill warn">agent went quiet</span>';
 	h += '<span class="actor">' + (n.actor === 'you' ? '<b>you</b> + ' : '') + '<b>' + esc(agentLabel(n, v)) + '</b></span></div>';
 	h += whyDone(id, v);
+ h += browserResults(id);
+	h += noteBox(id);
 	if (st !== 'inactive' && !v.fact) h += '<div class="sec"><div class="pbar" style="--cc:' + color + '"><i style="width:' + v.progress + '%"></i></div><div class="pct"><span>' + v.progress + '%</span><span>' + Math.min(v.taskIndex, n.todos.length) + ' / ' + n.todos.length + ' tasks' + (v.updatedAt ? ' · ' + esc(ago(v.updatedAt)) : '') + '</span></div></div>';
 	if (v.stalled) h += '<div class="ask muted"><h4>No report for a while</h4><p>' + esc(v.agent) + ' last reported ' + esc(ago(v.updatedAt)) + '. Another agent can pick the step up.</p></div>';
 	h += '<p class="desc">' + esc(n.desc) + '</p>';
@@ -1157,6 +1218,13 @@ function renderPanel(id) {
 	var busy = pending && pending.node === id;
 	var routeFailed = writeError && writeError.node === id && writeError.kind === 'route' ? writeError.message : '';
 	if (routeFailed) h += '<div class="ask muted"><p class="err">' + esc(routeFailed) + '</p></div>';
+	if (v.changed && st === 'done') {
+		var keepFailed = writeError && writeError.node === id && writeError.kind === 'keep' ? writeError.message : '';
+		h += '<div class="ask"><h4>Done, but changed since</h4><p>Changed after this step was done (' + esc(ago(v.changed.since)) + '): ' + esc(v.changed.inputs.map(function (k) { return INPUT_WORDS[k] || k; }).join(' and ')) + '. Nothing is reopened. Ask your agent to look at it again' + (writable && !APP ? ', or keep it if the change does not touch it.' : '.') + '</p>';
+		if (keepFailed) h += '<p class="err">' + esc(keepFailed) + '</p>';
+		if (writable && !APP) h += '<button class="act ghost" data-keep="1"' + (keeping ? ' disabled' : '') + '>' + (keeping === id ? 'Saving…' : 'Keep as it is') + '</button>';
+		h += '</div>';
+	}
 	if (v.route === 'skip') h += '<div class="ask muted"><h4>You skipped this step</h4><p>' + esc(n.skip ? n.skip.consequence : '') + '</p>' + (n.skip && n.skip.store ? '<p>It is on the list of what to do in the store dashboards.</p>' : '') + (writable ? '<button class="act ghost" data-route="null"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : 'Take the skip back') + '</button>' : '') + '</div>';
 	else if (v.skippedBy) h += '<div class="ask muted"><h4>Off with a skipped step</h4><p>It only uses the result of <a href="#node=' + esc(v.skippedBy) + '">' + esc(byId[v.skippedBy] ? byId[v.skippedBy].label : v.skippedBy) + '</a>, which you skipped.</p></div>';
 	else if (st === 'inactive') h += '<div class="ask muted"><h4>Not needed for this extension</h4><p>' + esc(inactiveReason(n)) + '</p></div>';
@@ -1172,13 +1240,18 @@ function renderPanel(id) {
 	var decided = v.basis === 'dojo' && (v.where || []).some(function (w) { return w.dojo && w.dojo.indexOf('decision ') === 0; });
 	var listed = answers && (n.manual.input === 'surfaces' || n.manual.input === 'browsers') && !decided;
 	if (v.decide && st !== 'done' && st !== 'inactive' && !(answers && writable)) h += decideBox(v.decide);
+	var review = reviewOf(id), onMap = MAP_REVIEWS.indexOf(n.review) >= 0;
+	var cur = n.todos[v.taskIndex], last = v.taskIndex - 1;
+	// What the author needs for a task of their own: the agent's note and files, then the pages the step names.
+	var seen = (st === 'needs_you' ? lookBox(id) : '') + (cur && cur.a === 'you' && st !== 'done' && st !== 'inactive' ? linksList(n) : '');
+	// An answer or a pick has a box of its own below: what the agent left goes above it, once.
+	var answerBox = writable && n.manual && st !== 'inactive' && (st !== 'done' || ownRoute || listed) && (ownRoute || selfOpen(n)) && !(v.decide && !ownRoute && !answers);
+	if (seen && st === 'needs_you' && (answerBox || (onMap && review))) { h += '<div class="ask muted"><h4>Before you decide</h4>' + seen + '</div>'; seen = ''; }
 	if (writable && n.manual && st !== 'inactive' && (st !== 'done' || ownRoute || listed) && (ownRoute || selfOpen(n)) && !(v.decide && !ownRoute && !answers)) h += manualBox(id, n, v, busy);
-	if (writable && n.skip && st !== 'inactive' && st !== 'done') h += skipBox(n, busy);
+	if (writable && n.skip && st !== 'inactive' && st !== 'done') h += otherBox(id, n, busy);
 	if (writable && st === 'done' && stored && stored.how === 'skip') h += '<div class="ask muted"><h4>You skipped this step</h4><p>The project files show it done anyway, so the skip has no effect.</p><button class="act ghost" data-route="null"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : 'Take the skip back') + '</button></div>';
 	if (id === 'ready' && snap && snap.view.byHand.length) h += '<div class="ask muted"><h4>To do in the store dashboards</h4>' + byHandList(snap.view.byHand) + '</div>';
-	var review = reviewOf(id), onMap = MAP_REVIEWS.indexOf(n.review) >= 0;
 	if (onMap && review && st !== 'inactive') h += reviewBox(id, n, review, writable, busy);
-	var cur = n.todos[v.taskIndex], last = v.taskIndex - 1;
 	var canMark = writable && st !== 'inactive' && st !== 'done' && cur && cur.confirm;
 	var canUndo = writable && st !== 'inactive' && !v.fact && !v.route && last >= 0 && n.todos[last] && n.todos[last].confirm;
 	var failed = writeError && writeError.node === id && writeError.kind === 'confirm' ? writeError.message : '';
@@ -1196,14 +1269,15 @@ function renderPanel(id) {
 		} else if (st === 'needs_you' && cur) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4><p>Now on: ' + esc(modulesTotal()) + '. Open this map on the computer with the project to switch and confirm.</p></div>';
 		else if (canUndo && failed) h += '<div class="ask muted"><p class="err">' + esc(failed) + '</p></div>';
 	} else if (canMark) {
-		h += '<div class="ask"><h4>' + esc(cur.t) + '</h4><p>Only you can do this. When it is done, mark it here: every agent working on this project sees it.</p>';
+		h += '<div class="ask"><h4>' + esc(cur.t) + '</h4>' + seen + '<p>Only you can do this. When it is done, mark it here: every agent working on this project sees it.</p>';
 		if (failed) h += '<p class="err">' + esc(failed) + '</p>';
 		h += '<input class="note" data-draft="' + id + '|note|' + v.taskIndex + '" maxlength="280" placeholder="Note for the history (optional), e.g. the publisher name" value="' + esc(draftFor(id, v.taskIndex)) + '"' + (busy ? ' disabled' : '') + '>';
 		h += '<span class="hint">Kept in the project&#39;s map file. Never put passwords or keys here.</span>';
 		h += '<button class="act" data-confirm="1" data-task="' + v.taskIndex + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : 'Mark as done') + '</button></div>';
-	} else if (st === 'needs_you' && cur && onMap && !review) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4><p>The variants to choose from show up here when the agent offers them.</p></div>';
-	else if (st === 'needs_you' && cur && answers && !writable) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4><p>Open this map on the computer with the project to answer here' + (v.proposed ? '. Proposed: <b>' + esc(answerWords(n, v.proposed.value)) + '</b>' : '') + '.</p></div>';
-	else if (st === 'needs_you' && cur && !(onMap && review) && !v.decide && !answers) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4><p>The agent is waiting for your answer in the chat.</p></div>';
+	} else if (cur && onMap && !review && (v.owes || st === 'needs_you')) h += '<div class="ask muted"><h4>' + esc(cur.t) + '</h4>' + seen + '<p>This choice is yours, but there is nothing to choose from yet: ' + esc(v.agent && st === 'running' ? v.agent + ' has' : 'the agent has') + ' not offered the variants. Nothing is needed from you now. If no agent is working on the project, ask one to offer them for this step.</p></div>';
+	else if (st === 'needs_you' && cur && cur.confirm) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4>' + seen + '<p>Only you can do this. Open this map on the computer with the project to mark it done.</p></div>';
+	else if (st === 'needs_you' && cur && answers && !writable) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4>' + seen + '<p>Open this map on the computer with the project to answer here' + (v.proposed ? '. Proposed: <b>' + esc(answerWords(n, v.proposed.value)) + '</b>' : '') + '.</p></div>';
+	else if (st === 'needs_you' && cur && !(onMap && review) && !v.decide && !answers) h += '<div class="ask"><h4>' + esc(cur.t) + '</h4>' + seen + '<p>The agent is waiting for your answer in the chat.</p></div>';
 	else if (canUndo && failed) h += '<div class="ask muted"><p class="err">' + esc(failed) + '</p></div>';
 	if (snap && OPTIONS[n.review] && !isModules) {
 		var on = snap.view.settings[n.review];
@@ -1216,6 +1290,8 @@ function renderPanel(id) {
 			var who = canUndo && i === last
 				? '<button class="undo" data-confirm="0" data-task="' + i + '" title="Mark this task as not done"' + (busy ? ' disabled' : '') + '>' + (busy ? 'saving…' : 'undo') + '</button>'
 				: '<span class="who">' + (t.a === 'you' ? 'you' : 'agent') + '</span>';
+			var closed = cls === 'done' ? journal(id).filter(function (e) { return e.task === i; })[0] : null;
+			if (closed && !closed.revoked && closed.outcome === 'none') { cls += ' none'; who = '<span class="who">nothing to do</span>'; }
 			h += '<li class="' + cls + '"><span class="m">' + (cls === 'done' ? '<svg viewBox="0 0 24 24"><path d="' + ICONS.check + '"/></svg>' : '') + '</span><span>' + esc(t.t) + '</span>' + who + '</li>';
 		});
 		h += '</ul></div>';
@@ -1237,6 +1313,9 @@ function renderPanel(id) {
 	body.innerHTML = h;
 	if (APP) loadThumbs();
 	body.querySelectorAll('[data-go]').forEach(function (b) { b.addEventListener('click', function () { focusNode(b.getAttribute('data-go')); select(b.getAttribute('data-go')); }); });
+	body.querySelectorAll('[data-keep]').forEach(function (b) { b.addEventListener('click', function () { sendKeep(id); }); });
+	body.querySelectorAll('[data-other]').forEach(function (b) { b.addEventListener('click', function () { otherOpen[id] = !otherOpen[id]; if (!otherOpen[id] && skipAsk === id) skipAsk = null; renderPanel(id); }); });
+	body.querySelectorAll('[data-skipask]').forEach(function (b) { b.addEventListener('click', function () { skipAsk = b.getAttribute('data-skipask') === '1' ? id : null; renderPanel(id); }); });
 	body.querySelectorAll('[data-confirm]').forEach(function (b) { b.addEventListener('click', function () { sendConfirm(id, Number(b.getAttribute('data-task')), b.getAttribute('data-confirm') === '1'); }); });
 	body.querySelectorAll('[data-module]').forEach(function (b) { b.addEventListener('click', function () { var on = b.getAttribute('data-on'); sendSetting(id, b.getAttribute('data-module'), on === 'null' ? null : on === '1'); }); });
 	body.querySelectorAll('[data-route]').forEach(function (b) { b.addEventListener('click', function () { var how = b.getAttribute('data-route'); sendRoute(id, how === 'null' ? null : how); }); });
@@ -1258,6 +1337,47 @@ function renderPanel(id) {
 	});
 }
 
+// What the author looks at before a task of their own (plan phase 2h): the pages the step names, the note an
+// agent left for them, and the files (the ones it left, then those of its last report); a declarations file is a table.
+function linksList(n) {
+	if (!n.links || !n.links.length) return '';
+	return '<ul class="links">' + n.links.map(function (l) { return '<li><a href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + esc(l.label) + '</a>' + (l.note ? '<span>' + esc(l.note) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
+}
+function lookUrl(id, i, x) {
+	var rel = 'look/' + encodeURIComponent(id) + '/' + i + (x.sha256 ? '?v=' + x.sha256.slice(0, 10) : '');
+	if (APP) return snap && snap.app && snap.app.url ? snap.app.url + rel : '';
+	return '/' + rel;
+}
+function declTable(rows) {
+	return '<ul class="decl">' + rows.map(function (r) {
+		return '<li><div class="top"><b>' + esc(r.category) + '</b><span class="ans">' + esc(r.answer) + '</span></div>' + (r.reason ? '<p>' + esc(r.reason) + '</p>' : '') + (r.source ? '<span class="src">' + esc(r.source) + '</span>' : '') + '</li>';
+	}).join('') + '</ul>';
+}
+// What the agent wrote to the author about this step, in their language: first on the step, whatever its status.
+function noteBox(id) {
+	var note = snap && snap.notes && snap.notes[id];
+	if (!note) return '';
+	return '<div class="ask muted"><div class="say"><span>' + esc(note.by || 'The agent') + ' · to you' + (note.at ? ' · ' + esc(ago(note.at)) : '') + '</span><p>' + esc(note.note) + '</p></div></div>';
+}
+function lookBox(id) {
+	var look = snap && snap.look && snap.look[id];
+	if (!look) return '';
+	// The note itself is first on the step (noteBox); a map server from before that has it only here.
+	var h = '';
+	if (look.note && !(snap.notes && snap.notes[id])) h += '<div class="say"><span>' + esc(look.by || 'The agent') + (look.at ? ' · ' + esc(ago(look.at)) : '') + '</span><p>' + esc(look.note) + '</p></div>';
+	if (!look.items.length) return h;
+	h += '<div class="kv"><span>Look at this before you decide</span><ul class="look">' + look.items.map(function (x, i) {
+		if (x.url) return '<li><a href="' + esc(x.url) + '" target="_blank" rel="noopener noreferrer">' + esc(x.label || x.url) + '</a></li>';
+		var parts = x.file.split('/'), name = x.label || parts[parts.length - 1] || x.file, href = x.open ? lookUrl(id, i, x) : '';
+		var li = '<li>' + (href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + esc(name) + '</a>' : '<b>' + esc(name) + '</b>');
+		li += '<span class="sub"><code>' + esc(x.file) + '</code>' + (x.from === 'report' ? ' · from the last report of the agent' : '') + '</span>';
+		if (x.missing) li += '<span class="flag">Not found in the project now</span>';
+		else if (x.changed) li += '<span class="flag">Changed since the agent attached it</span>';
+		if (x.rows) li += declTable(x.rows);
+		return li + '</li>';
+	}).join('') + '</ul></div>';
+	return h;
+}
 // A decision the owner makes in the bound Dojo project (targetBrowsers, pricing): where, and what an agent proposed.
 function decideBox(d) {
 	var h = '<div class="ask"><h4>Decide it in Dojo</h4>';
@@ -1399,7 +1519,7 @@ function creditBox(n, writable) {
 			h += '<button class="act" data-login="1"' + (starting ? ' disabled' : '') + '>' + (starting ? 'Starting…' : 'Sign in for free credits') + '</button>';
 			h += '<span class="hint">Opens extenshi.io to sign in or create an account. The key is saved in ~/.extenshi/config.json on this computer, where every extenshi command finds it.</span>';
 		} else h += '<p>Run <code>npx @extenshi/cli login</code> in a terminal' + (APP ? ', or sign in on the map in your browser' : '') + '.</p>';
-		if (n.skip) h += '<span class="hint">Or skip the step below.</span>';
+		if (n.skip) h += '<span class="hint">Or skip the step, under Other ways to do this step.</span>';
 		return h + '</div>';
 	}
 	var b = a.credits && a.credits[n.credits];
@@ -1447,10 +1567,17 @@ function sendLogin(id) {
 		if (selected === id) renderPanel(id);
 	});
 }
-function skipBox(n, busy) {
+function otherBox(id, n, busy) {
+	var open = Boolean(otherOpen[id]) || Boolean(busy && pending && pending.route);
+	return '<div class="other"><button class="fold" data-other="1" aria-expanded="' + (open ? 'true' : 'false') + '"><i></i>Other ways to do this step</button>' + (open ? skipBox(id, n, busy) : '') + '</div>';
+}
+function skipBox(id, n, busy) {
 	var h = '<div class="ask muted"><h4>Skip this step</h4><p>' + esc(n.skip.consequence) + '</p>';
 	if (n.skip.store) h += '<p>It goes on the list of what to do in the store dashboards.</p>';
 	if (n.skip.with && n.skip.with.length) h += '<p>Also switches off: ' + n.skip.with.map(function (d) { return esc(byId[d].label); }).join(', ') + '.</p>';
+	// A store asks for this step: skipping moves the work there, so it is asked twice.
+	if (n.skip.store && skipAsk !== id && !busy) return h + '<button class="act ghost" data-skipask="1">Skip</button></div>';
+	if (n.skip.store) return h + '<p><b>A store asks for this. Skipped here, you do it by hand in each store dashboard before the review. Skip it anyway?</b></p><div class="row"><button class="act ghost" data-route="skip"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : 'Yes, skip it') + '</button><button class="act ghost" data-skipask="0"' + (busy ? ' disabled' : '') + '>Keep the step</button></div></div>';
 	return h + '<button class="act ghost" data-route="skip"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : 'Skip') + '</button></div>';
 }
 
@@ -1458,8 +1585,10 @@ function skipBox(n, busy) {
 // In a chat the page has no server of its own: a preview opens on the browser map's server while it runs, else not at all.
 // revision: variants an agent replaced keep their ids, so the address names the revision, or the browser keeps
 // showing the image it loaded for the old one (a document reuses an image at the same address, no-store or not).
+// A set of images (a folder, a screenshots.json): the server draws its gallery and gives its first frame as the thumbnail.
+function isSet(loc) { return Boolean(loc) && !/^https:/i.test(loc) && (/(^|[/])screenshots[.]json$/i.test(loc) || !/[.](html?|svg|png|jpe?g|webp|gif)$/i.test(loc)); }
 function variantSrc(id, round, x, which, revision) {
-	var loc = which === 'image' ? x.image : x.preview;
+	var loc = which === 'image' ? (x.image || (isSet(x.preview) ? x.preview : '')) : x.preview;
 	if (!loc) return '';
 	// No backslashes in this script: it lives in a template literal, which would eat them.
 	if (/^https:/i.test(loc)) return loc;
@@ -1470,16 +1599,17 @@ function variantSrc(id, round, x, which, revision) {
 function thumbOf(id, r, x) {
 	var round = r.round, revision = r.revision || 1;
 	var image = function (loc) { return loc && !/^https:/i.test(loc) && /[.](svg|png|jpe?g|webp|gif)$/i.test(loc); };
+	var set = !x.image && isSet(x.preview);
 	if (APP) {
 		// A chat lets the page show data: images only: the MCP server reads the file and sends it (loadThumbs).
-		var which = image(x.image) ? 'image' : image(x.preview) ? 'preview' : '';
+		var which = image(x.image) || set ? 'image' : image(x.preview) ? 'preview' : '';
 		// The revision too: replaced variants keep their ids, and the old thumbnail must not stand for the new one.
 		var key = [id, round, x.id, which, revision].join('|');
 		if (which && thumbs[key]) return '<span class="thumb"><img src="' + esc(thumbs[key]) + '" alt=""></span>';
 		return '<span class="thumb"' + (which ? ' data-thumb="' + esc(key) + '"' : '') + '>' + esc(x.id) + '</span>';
 	}
 	// The page loads images from this server only, so a thumbnail at an https address shows as its number.
-	var src = image(x.image) ? variantSrc(id, round, x, 'image', revision) : image(x.preview) ? variantSrc(id, round, x, 'preview', revision) : '';
+	var src = image(x.image) || set ? variantSrc(id, round, x, 'image', revision) : image(x.preview) ? variantSrc(id, round, x, 'preview', revision) : '';
 	return src ? '<span class="thumb"><img src="' + esc(src) + '" alt=""></span>' : '<span class="thumb">' + esc(x.id) + '</span>';
 }
 function variantLabel(r, vid) { var x = (r.variants || []).filter(function (c) { return c.id === vid; })[0]; return x ? x.label : vid; }
@@ -1489,18 +1619,20 @@ function reviewBox(id, n, r, writable, busy) {
 	var failed = writeError && writeError.node === id && writeError.kind === 'review' ? writeError.message : '';
 	var task = n.todos.filter(function (t) { return t.a === 'you' && !t.confirm; })[0];
 	var picked = r.status === 'picked' ? r.choice : null;
+	// One variant is not a choice between things: the author approves it, or says what to change.
+	var one = r.variants.length === 1;
 	var h = '<div class="ask' + (r.status === 'waiting' ? '' : ' muted') + '">';
-	if (r.status === 'waiting') h += '<h4>' + esc(task ? task.t : 'Pick a variant') + (r.round > 1 ? ' · round ' + r.round : '') + '</h4><p>' + (writable ? 'Open each preview, then pick one. Or say what to change, and the agent makes another round.' : 'The agent waits for your pick.') + '</p>';
-	else if (r.status === 'picked') h += '<h4>' + (r.via === 'chat' ? 'Picked in the chat: ' : 'You picked ') + '“' + esc(variantLabel(r, picked)) + '”</h4>' + (writable ? '<p>Changed your mind? Pick another one: the steps built from this pick run again.</p>' : '');
+	if (r.status === 'waiting') h += '<h4>' + esc(task ? task.t : 'Pick a variant') + (r.round > 1 ? ' · round ' + r.round : '') + '</h4><p>' + (writable ? (one ? 'Look through it, then approve it. Or say what to change, and the agent makes another round.' : 'Open each preview, then pick one. Or say what to change, and the agent makes another round.') : one ? 'The agent waits for your approval.' : 'The agent waits for your pick.') + '</p>';
+	else if (r.status === 'picked') h += '<h4>' + (one ? (r.via === 'chat' ? 'Approved in the chat: ' : 'You approved ') : r.via === 'chat' ? 'Picked in the chat: ' : 'You picked ') + '“' + esc(variantLabel(r, picked)) + '”</h4>' + (writable && !one ? '<p>Changed your mind? Pick another one: the steps built from this pick run again.</p>' : '');
 	else h += '<h4>You asked for another round</h4><p class="quote">' + esc(r.feedback) + '</p><p>' + esc(r.agent || 'The agent') + ' is making new variants.</p>';
 	if (failed) h += '<p class="err">' + esc(failed) + '</p>';
 	if (r.status !== 'redo') {
 		h += '<div class="variants">' + r.variants.map(function (x) {
 			var mine = picked === x.id, saving = busy && pending.choice === x.id;
-			var act = mine ? '<span class="tag">Your pick</span>'
-				: writable ? '<button class="act' + (picked ? ' ghost' : '') + '" data-pick="' + esc(x.id) + '"' + (busy ? ' disabled' : '') + '>' + (saving ? 'Saving…' : picked ? 'Pick this instead' : 'Pick this') + '</button>' : '';
+			var act = mine ? '<span class="tag">' + (one ? 'Approved' : 'Your pick') + '</span>'
+				: writable ? '<button class="act' + (picked ? ' ghost' : '') + '" data-pick="' + esc(x.id) + '"' + (busy ? ' disabled' : '') + '>' + (saving ? 'Saving…' : one ? 'Approve' : picked ? 'Pick this instead' : 'Pick this') + '</button>' : '';
 			var open = variantSrc(id, r.round, x, 'preview', r.revision || 1);
-			return '<div class="variant' + (mine ? ' picked' : '') + '">' + thumbOf(id, r, x) + '<span class="vl"><span class="num">' + esc(x.id) + '</span>' + esc(x.label) + '</span>' + (open ? '<a href="' + esc(open) + '" target="_blank" rel="noopener noreferrer">Open preview</a>' : '') + act + '</div>';
+			return '<div class="variant' + (mine ? ' picked' : '') + '">' + thumbOf(id, r, x) + '<span class="vl"><span class="num">' + esc(x.id) + '</span>' + esc(x.label) + '</span>' + (open ? '<a href="' + esc(open) + '" target="_blank" rel="noopener noreferrer">' + (isSet(x.preview) ? 'Open all images' : 'Open preview') + '</a>' : '') + act + '</div>';
 		}).join('') + '</div>';
 		if (writable) {
 			h += '<textarea class="note" data-draft="' + id + '|redo|' + r.round + '" maxlength="2000" placeholder="Or say what to change, e.g. a simpler shape, no letters, warmer colours"' + (busy ? ' disabled' : '') + '>' + esc(draft(id + '|redo|' + r.round) || '') + '</textarea>';
@@ -1542,6 +1674,22 @@ function sendReview(id, body) {
 
 // The author marks their own task done, or takes the mark back. The server
 // writes the shared state file; the change comes back like any other, over SSE.
+// The author keeps a done step whose inputs changed. The next snapshot drops the flag.
+var keeping = null;
+var INPUT_WORDS = { extension: 'the files of the extension', access: 'what the manifest asks for (permissions, hosts)' };
+function sendKeep(id) {
+	if (keeping || pending) return;
+	keeping = id;
+	writeError = null;
+	renderPanel(id);
+	post('/api/keep', { node: id }).then(function () {
+		setTimeout(function () { keeping = null; if (selected === id) renderPanel(id); }, 1500);
+	}, function (error) {
+		keeping = null;
+		writeError = { node: id, kind: 'keep', message: (error && error.message) || 'The map server did not answer.' };
+		if (selected === id) renderPanel(id);
+	});
+}
 function sendConfirm(id, task, done) {
 	if (pending) return;
 	// expect: the task index the step shows once the write is in a snapshot.
@@ -1644,6 +1792,8 @@ $('pClose').addEventListener('click', closePanel);
 window.addEventListener('resize', function () { if (APP && selected) focusNode(selected); else fit(); });
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closePanel(); if (e.key === '0' && e.target === document.body) fit(); });
 var youCursor = 0;
+var changedCursor = 0;
+$('cChanged').addEventListener('click', function () { var list = snap && snap.view.changed || []; if (!list.length) return; var id = list[changedCursor++ % list.length]; focusNode(id); select(id); });
 $('cYou').addEventListener('click', function () { if (!snap || !snap.view.needsYou.length) return; var id = snap.view.needsYou[youCursor++ % snap.view.needsYou.length]; focusNode(id); select(id); });
 function applyInactive() { $('bInactive').classList.toggle('on', showInactive); $('bInactive').textContent = showInactive ? 'Show inactive' : 'Inactive hidden'; map.classList.toggle('hide-inactive', !showInactive); }
 $('bInactive').addEventListener('click', function () { showInactive = !showInactive; try { localStorage.setItem('build-map.inactive', showInactive ? 'shown' : 'hidden'); } catch (e) {} applyInactive(); });

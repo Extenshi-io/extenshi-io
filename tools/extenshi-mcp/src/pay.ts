@@ -1,10 +1,28 @@
 /** Published packages deliberately carry this small contract locally; BFF validates again. */
 import { z } from 'zod'
 
-const app = z.object({ appId: z.string().uuid() }).strict()
-const sku = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,39}$/)
+const app = z
+	.object({
+		appId: z
+			.string()
+			.uuid()
+			.describe('Pay application UUID from list_pay_apps, including for apps linked to a project.'),
+	})
+	.strict()
+const sku = z
+	.string()
+	.regex(/^[a-z0-9][a-z0-9_-]{1,39}$/)
+	.describe('Stable ID within this application. An existing SKU updates that offer.')
 // Free days per installation; null is no trial (PAY_TRIAL_MAX_DAYS in shared-types).
-const trialDays = z.number().int().min(0).max(365).nullable()
+const trialDays = z
+	.number()
+	.int()
+	.min(0)
+	.max(365)
+	.nullable()
+	.describe(
+		'Days of free access per installation, starting at its first license check. A null value disables the trial.',
+	)
 const publicUrl = z
 	.string()
 	.trim()
@@ -17,34 +35,71 @@ const publicUrl = z
 export const paySchemas = {
 	listPayApps: z
 		.object({
-			includeArchived: z.boolean().optional(),
-			cursor: z.string().uuid().optional(),
-			limit: z.number().int().min(1).max(100).optional(),
+			includeArchived: z
+				.boolean()
+				.optional()
+				.describe('Whether the results include archived Pay applications.'),
+			cursor: z
+				.string()
+				.uuid()
+				.optional()
+				.describe('nextCursor from the preceding response. Defaults to the first page.'),
+			limit: z
+				.number()
+				.int()
+				.min(1)
+				.max(100)
+				.optional()
+				.describe('Maximum number of records to return on this page.'),
 		})
 		.strict(),
 	createPayApp: z
 		.object({
-			name: z.string().trim().min(1).max(120),
-			linkedProjectId: z.string().uuid().optional(),
+			name: z.string().trim().min(1).max(120).describe('Display name of the new Pay application.'),
+			linkedProjectId: z
+				.string()
+				.uuid()
+				.optional()
+				.describe('UUID of the development project to link. By default the application is independent.'),
 			trialDays: trialDays.optional(),
 		})
 		.strict(),
 	getPayApp: app,
 	getPayReadiness: app,
 	getPayPaymentEvidence: app,
-	linkPayApp: app.extend({ projectId: z.string().uuid() }),
+	linkPayApp: app.extend({
+		projectId: z.string().uuid().describe('UUID of the development project to link.'),
+	}),
 	unlinkPayApp: app,
 	archivePayApp: app,
 	exportPayData: app.extend({
-		resource: z.enum(['offers', 'payments', 'subscriptions', 'entitlements', 'customers']),
-		cursor: z.string().uuid().optional(),
-		limit: z.number().int().min(1).max(500).optional(),
+		resource: z
+			.enum(['offers', 'payments', 'subscriptions', 'entitlements', 'customers'])
+			.describe('Which set of Pay records to export for this application.'),
+		cursor: z
+			.string()
+			.uuid()
+			.optional()
+			.describe('nextCursor from the preceding response. Defaults to the first page.'),
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(500)
+			.optional()
+			.describe('Maximum number of records to return on this page.'),
 	}),
 	getPaySeller: app,
 	connectPaySeller: app.extend({
-		provider: z.literal('stripe').default('stripe'),
+		provider: z
+			.literal('stripe')
+			.default('stripe')
+			.describe('Payment provider to connect. Currently only Stripe is supported.'),
 		// Standard only: the BFF refuses new Express accounts (platform would be liable for them).
-		accountKind: z.literal('standard').default('standard'),
+		accountKind: z
+			.literal('standard')
+			.default('standard')
+			.describe('Stripe account type for this connection, currently standard.'),
 	}),
 	refreshPaySeller: app,
 	setPaySellerProfile: app.extend({
@@ -54,29 +109,76 @@ export const paySchemas = {
 				supportUrl: z.union([publicUrl, z.string().trim().email().max(254)]),
 				termsUrl: publicUrl.nullable(),
 			})
-			.strict(),
+			.strict()
+			.describe('Public seller details, including the display name, support contact and terms URL.'),
 	}),
 	// No defaults: an omitted field keeps the stored offer's value, so a default here would overwrite it.
 	upsertPayOffer: app.extend({
 		sku,
-		kind: z.enum(['one_time', 'subscription', 'lifetime']).optional(),
-		interval: z.enum(['month', 'year']).nullable().optional(),
-		amountMinor: z.number().int().min(199).max(100_000_00).optional(),
-		currency: z.enum(['usd', 'eur', 'gbp']).optional(),
-		title: z.string().trim().min(1).max(80).optional(),
-		description: z.string().trim().max(500).nullable().optional(),
-		features: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
-		sortOrder: z.number().int().min(0).max(1000).optional(),
+		kind: z
+			.enum(['one_time', 'subscription', 'lifetime'])
+			.optional()
+			.describe('Type of offer. A subscription also needs a billing interval.'),
+		interval: z
+			.enum(['month', 'year'])
+			.nullable()
+			.optional()
+			.describe(
+				'Billing period for a subscription, month or year. Other offer types have no billing interval.',
+			),
+		amountMinor: z
+			.number()
+			.int()
+			.min(199)
+			.max(100_000_00)
+			.optional()
+			.describe('Price in minor currency units. For example, 499 means $4.99 when currency is usd.'),
+		currency: z
+			.enum(['usd', 'eur', 'gbp'])
+			.optional()
+			.describe('Lowercase currency code for amountMinor, such as usd or eur.'),
+		title: z.string().trim().min(1).max(80).optional().describe('Offer title buyers see on the paywall.'),
+		description: z
+			.string()
+			.trim()
+			.max(500)
+			.nullable()
+			.optional()
+			.describe('Text shown to buyers. A null value clears it. An absent field preserves the existing text.'),
+		features: z
+			.array(z.string().trim().min(1).max(60))
+			.max(20)
+			.optional()
+			.describe('Entitlement keys the SDK checks for this offer, shared across all languages.'),
+		sortOrder: z
+			.number()
+			.int()
+			.min(0)
+			.max(1000)
+			.optional()
+			.describe('Position on the paywall. Lower values appear first.'),
 	}),
 	archivePayOffer: app.extend({ sku }),
 	getPayOfferTranslations: app,
 	setPayOfferTranslations: app.extend({
-		locale: z.string().max(35),
-		translations: z.record(z.string().max(120), z.string().max(500)),
-		sources: z.record(z.string().max(120), z.string().max(500)).optional(),
-		view: z.enum(['saved_locale', 'all_locales']).default('saved_locale'),
+		locale: z.string().max(35).describe('Target language code for the offer translations.'),
+		translations: z
+			.record(z.string().max(120), z.string().max(500))
+			.describe(
+				'Offer text keyed by <sku>/<field> from get_pay_offer_translations. An empty string removes a translation.',
+			),
+		sources: z
+			.record(z.string().max(120), z.string().max(500))
+			.optional()
+			.describe('Original text keyed by offer field. Saving fails if the original has changed.'),
+		view: z
+			.enum(['saved_locale', 'all_locales'])
+			.default('saved_locale')
+			.describe('Return translations for the saved language only or for all languages.'),
 	}),
-	setPayEnabled: app.extend({ enabled: z.boolean() }),
+	setPayEnabled: app.extend({
+		enabled: z.boolean().describe('Whether new payments are enabled, subject to checkout readiness checks.'),
+	}),
 	setPayTrial: app.extend({ trialDays }),
 	rotatePayKey: app,
 } as const

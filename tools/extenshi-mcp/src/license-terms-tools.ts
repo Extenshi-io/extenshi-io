@@ -12,6 +12,7 @@
 import type { FastMCPSessionAuth, Tool, ToolParameters } from 'fastmcp'
 import { z } from 'zod'
 import type { Bff } from './bff.js'
+import { dryRunParam, projectIdParam } from './input-fields.js'
 import type { ToolCallContext } from './tools.js'
 
 type AddTool = <P extends ToolParameters>(tool: Tool<FastMCPSessionAuth, P>) => void
@@ -37,7 +38,7 @@ export function registerLicenseTermsTools(
 			'type, choices, length and number limits, and when each answer is required before the owner can ' +
 			'publish. Questions only: it returns no saved answers, seller or Pay state, so project read access ' +
 			'is enough (no pay.read). Pair it with draft_license_terms. FREE.',
-		parameters: z.object({ projectId: z.string().uuid() }),
+		parameters: z.object({ projectId: projectIdParam }),
 		annotations: { title: 'Read the license terms questionnaire', ...READ_ONLY },
 		execute: async (args, context) => {
 			try {
@@ -56,7 +57,7 @@ export function registerLicenseTermsTools(
 			'seller and Pay offers are not read (they need pay.read), so plan types the seller sells are not ' +
 			'cross-checked here; Dojo checks them when the owner saves and publishes. FREE.',
 		parameters: z.object({
-			projectId: z.string().uuid(),
+			projectId: projectIdParam,
 			answers: z
 				.record(z.unknown())
 				.optional()
@@ -108,8 +109,12 @@ export function registerLicenseTermsTools(
 			projectId,
 			answers: z.record(z.unknown()).describe('Every answer, keyed by questionnaire field.'),
 			expectedDraftHash: draftHash.optional(),
-			dryRun: z.boolean().optional(),
-			idempotencyKey: z.string().uuid().optional(),
+			dryRun: dryRunParam,
+			idempotencyKey: z
+				.string()
+				.uuid()
+				.optional()
+				.describe('UUID unique to this operation, unchanged on retries of the same request.'),
 		}),
 		annotations: {
 			title: 'Save the license terms draft',
@@ -136,7 +141,14 @@ export function registerLicenseTermsTools(
 			'approval also decides seller.terms as the published URL. Refused straight away when the draft ' +
 			'changed or has open questions. `followUps` names the sections and answers this version would leave ' +
 			'untranslated in the project languages (set_legal_translations, after approval). Requires pay.write.',
-		parameters: z.object({ projectId, draftHash, alsoDecideSellerTerms: z.boolean().optional() }),
+		parameters: z.object({
+			projectId,
+			draftHash,
+			alsoDecideSellerTerms: z
+				.boolean()
+				.optional()
+				.describe('Whether publication should also set seller.terms to the published URL.'),
+		}),
 		annotations: {
 			title: 'Ask the owner to publish the license terms',
 			readOnlyHint: false,
@@ -209,8 +221,16 @@ export function registerLicenseTermsTools(
 		parameters: z.object({
 			projectId,
 			versionNumber: z.number().int().positive().describe('From get_license_terms versions.'),
-			mode: z.enum(opts.oauth ? ['request'] : ['request', 'publish']).optional(),
-			alsoDecideSellerTerms: z.boolean().optional(),
+			mode: z
+				.enum(opts.oauth ? ['request'] : ['request', 'publish'])
+				.optional()
+				.describe(
+					'request asks the owner to approve. Direct publication requires an API key with pay.legal.publish.',
+				),
+			alsoDecideSellerTerms: z
+				.boolean()
+				.optional()
+				.describe('Whether publication should also set seller.terms to the published URL.'),
 		}),
 		annotations: {
 			title: 'Restore an earlier license terms version',

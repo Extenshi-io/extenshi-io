@@ -21,6 +21,39 @@ describe('synced copy of extension-templates', () => {
 })
 
 describe('renderExtensionTemplates', () => {
+	it('combines task and framework filters and translates panel requirements for Firefox', () => {
+		const out = renderExtensionTemplates(undefined, {
+			framework: 'vue-ts',
+			task: 'ai-assistant',
+			browser: 'firefox',
+		})
+		expect(out).toContain('Vue + TypeScript')
+		expect(out).toContain('Manifest components: sidebar_action')
+		expect(out).toContain('Union of required permissions: none')
+		expect(out).not.toMatch(/## Popup|## Page enhancer|text-selection|react-ts/)
+		expect(renderExtensionTemplates(['sidepanel'], { task: 'ai-assistant', browser: 'edge' })).toContain(
+			'Union of required permissions: sidePanel',
+		)
+	})
+	it('filters incompatible selections and keeps the union for combined surfaces', () => {
+		expect(renderExtensionTemplates(['overlay'], { framework: 'react-ts' })).toMatch(/No matching starter/)
+		expect(renderExtensionTemplates(['popup', 'sidepanel'], { task: 'text-selection' })).toContain(
+			'Minimum for selection: sidePanel, activeTab, scripting',
+		)
+	})
+	it('filters by modules and includes the extra permission only when needed', () => {
+		const out = renderExtensionTemplates(['sidepanel'], {
+			browser: 'firefox',
+			modules: ['sync', 'subscription'],
+		})
+		expect(out).toContain('Union of required permissions: storage')
+		expect(out).toContain('mock mode')
+		expect(out).not.toContain('localization —')
+		expect(renderExtensionTemplates(['content'], { modules: ['feedback'] })).toContain('No matching')
+		expect(renderExtensionTemplates(['content'], { modules: ['localization'] })).toContain(
+			'Union of required permissions: none',
+		)
+	})
 	it('names every type and the permissions it forces', () => {
 		const out = renderExtensionTemplates()
 		for (const template of EXTENSION_TEMPLATE_CATALOG) {

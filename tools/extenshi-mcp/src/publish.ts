@@ -4,8 +4,7 @@
  * Thin wrapper over @extenshi/publisher: credentials come from the MCP
  * client's environment (same env vars as `extenshi publish`, defined once in
  * the publisher's STORE_ENV), the upload goes straight from this machine to
- * the store APIs. FREE — no Extenshi API key, nothing passes through Extenshi
- * servers. Chrome takes the author's own service account key.
+ * the store APIs. The BFF checks an owner's grant before local dispatch.
  */
 
 import * as fs from 'node:fs'
@@ -13,19 +12,14 @@ import path from 'node:path'
 import { isPlaceholderGeckoId, isValidGeckoId } from '@extenshi/contracts'
 import {
 	ChromeAPI,
-	configuredStores,
 	EdgeAPI,
 	type EnvStoreCredentials,
 	FirefoxAPI,
-	publishToStores,
 	readStoreCredentialsFromEnv,
 	retiredStoreCredentials,
 	STORE_ENV,
 	type StoreType,
-	type UniversalPublishResult,
 } from '@extenshi/publisher'
-import { assertValidArtifact } from './validate-artifact.js'
-import { assertInsideWorkspace, WorkspacePathError } from './workspace-path.js'
 
 export type StoreCredentials = EnvStoreCredentials
 
@@ -73,6 +67,8 @@ export function credentialsHelp(stores: StoreType[], env: NodeJS.ProcessEnv = pr
 }
 
 export interface PublishArgs {
+	chromePublishType?: 'default' | 'staged'
+	chromeRolloutPercent?: number
 	artifactPath: string
 	stores?: StoreType[]
 	firefoxArtifactPath?: string
@@ -224,88 +220,13 @@ export function loadFirefoxListing(listing: NonNullable<PublishArgs['firefoxList
 	}
 }
 
-export async function publishArtifact(args: PublishArgs): Promise<UniversalPublishResult> {
-	// Confine artifacts to the workspace before anything reads them: the
-	// paths arrive as tool arguments, and publishing an arbitrary build
-	// from elsewhere on disk (under the user's store credentials and
-	// trusted listings) is exactly the prompt-injection endgame. The
-	// resolved realpaths replace the raw inputs for everything below.
-	try {
-		args = {
-			...args,
-			artifactPath: assertInsideWorkspace(args.artifactPath, args.workspaceRoot),
-			...(args.firefoxArtifactPath
-				? { firefoxArtifactPath: assertInsideWorkspace(args.firefoxArtifactPath, args.workspaceRoot) }
-				: {}),
-		}
-	} catch (err) {
-		if (err instanceof WorkspacePathError) throw new PublishSetupError(err.message)
-		throw err
-	}
-	if (!fs.existsSync(args.artifactPath)) {
-		throw new PublishSetupError(`Artifact not found: ${args.artifactPath}`)
-	}
-	if (args.firefoxArtifactPath && !fs.existsSync(args.firefoxArtifactPath)) {
-		throw new PublishSetupError(`Firefox artifact not found: ${args.firefoxArtifactPath}`)
-	}
-
-	// Refuse to upload anything that isn't a real extension package.
-	try {
-		assertValidArtifact(args.artifactPath)
-		if (args.firefoxArtifactPath) assertValidArtifact(args.firefoxArtifactPath)
-	} catch (err) {
-		throw new PublishSetupError(err instanceof Error ? err.message : String(err))
-	}
-	const reviewerNotes = args.reviewerNotes?.trim() || undefined
-	if (reviewerNotes) requireReviewerNotesSupport()
-
-	const env = credentialsEnv(args.addonId)
-	const stores = args.stores?.length ? args.stores : configuredStores(env)
-	// Only the selected stores: an unrelated broken Chrome key path must not
-	// stop a Firefox- or Edge-only publish.
-	const creds = readStoreCredentials(env, stores)
-
-	if (!stores.length) {
-		throw new PublishSetupError(
-			'No store credentials found in the environment. Publishing is free and runs locally — ' +
-				'add credentials for at least one store to the MCP server env:\n' +
-				credentialsHelp(['chrome', 'firefox', 'edge']),
-		)
-	}
-	const missing = stores.filter((s) => !creds[s])
-	if (missing.length) {
-		throw new PublishSetupError(`Missing credentials for: ${missing.join(', ')}\n${credentialsHelp(missing)}`)
-	}
-	if (args.firefoxListing && !stores.includes('firefox'))
-		throw new PublishSetupError(
-			'listing_path, source_path and screenshots_dir apply to Firefox (AMO); include firefox in stores.',
-		)
-	const firefoxListing = args.firefoxListing ? loadFirefoxListing(args.firefoxListing) : undefined
-
-	return publishToStores({
-		extensionId: creds.chrome?.appId ?? creds.firefox?.addonGuid ?? creds.edge?.productId ?? 'extension',
-		stores,
-		packagePaths: {
-			chrome: stores.includes('chrome') ? args.artifactPath : undefined,
-			firefox: stores.includes('firefox') ? (args.firefoxArtifactPath ?? args.artifactPath) : undefined,
-			edge: stores.includes('edge') ? args.artifactPath : undefined,
-		},
-		storeConfigs: {
-			chrome: creds.chrome,
-			firefox: creds.firefox ? { ...creds.firefox, ...(firefoxListing ?? {}) } : undefined,
-			edge: creds.edge,
-		},
-		releaseNotes: args.releaseNotes,
-		reviewerNotes,
-		parallel: true,
-	})
-}
-
 export async function validateStoreCredentials(
 	stores?: StoreType[],
+	// Preflight passes the credentials whose local target it has already checked.
+	selected?: StoreCredentials,
 ): Promise<Array<{ store: StoreType; configured: boolean; valid: boolean }>> {
 	const targets = stores?.length ? stores : (['chrome', 'firefox', 'edge'] as StoreType[])
-	const creds = readStoreCredentials(process.env, targets)
+	const creds = selected ?? readStoreCredentials(process.env, targets)
 	return Promise.all(
 		targets.map(async (store) => {
 			if (store === 'chrome' && creds.chrome) {

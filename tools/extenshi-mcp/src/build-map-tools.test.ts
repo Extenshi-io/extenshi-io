@@ -3,7 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { deriveBuildMap, emptyBuildMapState, setBuildRoute } from '@extenshi/contracts'
+import { BUILD_NODES, deriveBuildMap, emptyBuildMapState, setBuildRoute } from '@extenshi/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
 	MAP_CLIENT_HEADER,
@@ -409,6 +409,123 @@ describe('build map tools on the local server (phase 2)', { timeout: 30_000 }, (
 		expect(read.author.answers).toMatchObject([{ node: 'browsers', value: 'chrome,firefox' }])
 		expect(read.steps.browsers).toMatchObject({ status: 'done', answer: 'chrome,firefox' })
 		expect(read.steps.amoAccount).toBeDefined()
+	})
+
+	it('leaves what the author looks at before their own task; the question then carries it (phase 2h)', async () => {
+		const home = await project()
+		writeFileSync(
+			path.join(home, 'manifest.json'),
+			JSON.stringify({
+				manifest_version: 3,
+				name: 'T',
+				version: '1.0.0',
+				action: { default_popup: 'p.html' },
+			}),
+		)
+		writeFileSync(
+			path.join(home, 'declarations.json'),
+			JSON.stringify([{ category: 'Website content', answer: false, reason: 'Never sent.' }]),
+		)
+		const at = new Date().toISOString()
+		await updateMapState(home, (state) => ({
+			...state,
+			nodes: Object.fromEntries(
+				BUILD_NODES.filter((node) => node.id !== 'declarations').map((node) => [
+					node.id,
+					{ ti: node.todos.length, updatedAt: at },
+				]),
+			),
+		}))
+		const agent = buildMapAgent(home)
+		// Closing the agent's task says what the author's task needs.
+		const done = (await agent.reportStep(undefined, {
+			step: 'declarations',
+			agent: 'claude',
+			state: 'done',
+			claim: 'Mapped the inventory',
+			urls: ['https://example.com/inventory'],
+		})) as { current?: { byAuthor?: boolean; prepare?: string } }
+		expect(done.current?.byAuthor).toBe(true)
+		expect(done.current?.prepare).toContain('report_build_step with materials')
+		const before = (await agent.getMap()) as {
+			needsYou: { id: string; prepare?: string; links?: unknown[] }[]
+		}
+		const asked = before.needsYou.find((ask) => ask.id === 'declarations')
+		expect(asked?.prepare).toContain('"category"')
+		expect(asked?.links?.length).toBeGreaterThan(0)
+
+		// Materials alone report nothing else.
+		const left = (await agent.reportStep(undefined, {
+			step: 'declarations',
+			agent: 'claude',
+			materials: { note: 'Проверьте таблицу.', files: ['declarations.json'] },
+		})) as { step: string; material: { left: { note: string; items: unknown[] }; note?: string } }
+		expect(left.material.left).toMatchObject({
+			note: 'Проверьте таблицу.',
+			items: [{ file: 'declarations.json' }],
+		})
+		expect(left.material.note).toContain('not running')
+		expect((await readMapState(home)).state.nodes.declarations.ti).toBe(1)
+		const after = (await agent.getMap()) as {
+			needsYou: { id: string; prepare?: string; look?: { note?: string; items: Record<string, unknown>[] } }[]
+		}
+		const ask = after.needsYou.find((entry) => entry.id === 'declarations')
+		expect(ask?.prepare).toBeUndefined()
+		expect(ask?.look?.note).toBe('Проверьте таблицу.')
+		expect(ask?.look?.items[0]).toMatchObject({
+			file: 'declarations.json',
+			from: 'material',
+			rows: [{ category: 'Website content', answer: 'no', reason: 'Never sent.' }],
+		})
+		await expect(
+			agent.reportStep(undefined, { step: 'scan', agent: 'claude', materials: { note: 'x' } }),
+		).rejects.toThrow(/no_author_task/)
+	})
+
+	it('records the author’s word, a task with nothing to do, and what to ask before a paid step (phase 2h)', async () => {
+		const home = await project()
+		const agent = buildMapAgent(home)
+		const said = (await agent.reportStep(undefined, {
+			step: 'cwsAccount',
+			agent: 'claude',
+			authorSaid: 'the account exists',
+		})) as { confirmed: boolean; basis: string; tasksDone: number }
+		expect(said).toMatchObject({ confirmed: true, basis: 'author', tasksDone: 1 })
+		expect((await readMapState(home)).state.evidence.cwsAccount[0]).toMatchObject({
+			basis: 'author',
+			recorded: 'claude',
+			note: 'the account exists',
+		})
+		// Not for a task the author does not mark, and not for the modules.
+		await expect(
+			agent.reportStep(undefined, { step: 'scan', agent: 'claude', authorSaid: 'done' }),
+		).rejects.toThrow(/not_confirmable/)
+		await expect(
+			agent.reportStep(undefined, { step: 'features', agent: 'claude', authorSaid: 'all fine' }),
+		).rejects.toThrow(/not_confirmable/)
+
+		await agent.reportStep(undefined, {
+			step: 'fix',
+			agent: 'claude',
+			nothing: 'no high or critical findings',
+		})
+		expect((await readMapState(home)).state.evidence.fix[0]).toMatchObject({ outcome: 'none' })
+		await expect(
+			agent.reportStep(undefined, { step: 'fix', agent: 'claude', state: 'start', nothing: 'x' }),
+		).rejects.toThrow(/goes with state done/)
+
+		const started = (await agent.reportStep(undefined, {
+			step: 'scan',
+			agent: 'claude',
+			state: 'start',
+		})) as {
+			consent?: { uploads?: string; spends?: string; ask: string }
+		}
+		expect(started.consent).toMatchObject({ uploads: 'the packaged extension', spends: '1 scan' })
+		const plain = (await agent.reportStep(undefined, { step: 'build', agent: 'claude', state: 'start' })) as {
+			consent?: unknown
+		}
+		expect(plain.consent).toBeUndefined()
 	})
 
 	it('registers the three tools only where the server has the author’s files', () => {

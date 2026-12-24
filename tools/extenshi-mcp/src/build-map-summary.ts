@@ -77,7 +77,7 @@ export function buildMapNext(map: {
 		)
 	if (!map.declined)
 		return (
-			'The author said yes to the build map earlier; its server is not running now (it stops after an idle hour). ' +
+			'The author said yes to the build map earlier; its server is not running now (it stops after a working day with nothing happening). ' +
 			`\`${OPEN}\` in ${map.home} starts it again when the author is next needed, and an open tab reconnects by itself.`
 		)
 	if (map.offers < 2)

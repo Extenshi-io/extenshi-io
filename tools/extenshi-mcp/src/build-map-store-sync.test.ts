@@ -21,6 +21,9 @@ const inMonorepo = fs.existsSync(cliPackage)
 const read = (relative: string) => fs.readFileSync(new URL(relative, import.meta.url), 'utf8')
 
 describe('synced copies of the CLI build-map modules', () => {
+	it.skipIf(!inMonorepo)('browser evidence is shared with the CLI', () => {
+		expect(read('./build-map-runs.ts')).toBe(read('../../extenshi-cli/src/build-map-runs.ts'))
+	})
 	it.skipIf(!inMonorepo)('build-map-store.ts is byte-identical to the CLI module', () => {
 		expect(read('./build-map-store.ts')).toBe(read('../../extenshi-cli/src/build-map-store.ts'))
 	})

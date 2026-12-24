@@ -1,7 +1,8 @@
 import * as contracts from '@extenshi/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Bff } from './bff.js'
-import { amoCreateAllowed, publishArtifact, storeCredentialsFor } from './publish.js'
+import { amoCreateAllowed, storeCredentialsFor } from './publish.js'
+import { publishArtifact } from './submission-approval.js'
 import { BUILD_MAP_READ_MS, type Capability, HOSTED_BUILD_MAP, registerTools } from './tools.js'
 
 vi.mock('./telemetry.js', async (importOriginal) => ({
@@ -10,7 +11,7 @@ vi.mock('./telemetry.js', async (importOriginal) => ({
 	captureError: vi.fn(),
 }))
 vi.mock('./publish-access.js', () => ({ checkPublishAccess: vi.fn(async () => ({ allowed: true })) }))
-vi.mock('./publish.js', async (importOriginal) => ({
+vi.mock('./submission-approval.js', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./publish.js')>()),
 	publishArtifact: vi.fn(async () => ({ success: true, results: {}, summary: {} })),
 }))
@@ -328,18 +329,14 @@ describe('publish_extension with an AMO listing', () => {
 		})
 	})
 
-	it('creates without a project only with an explicitly stated addon_id', async () => {
+	it('refuses projectless publishing even with an explicit addon_id', async () => {
 		delete process.env.FIREFOX_ADDON_GUID
 		const tool = toolsWith({}, ['publish']).publish_extension
 		const args = { artifact_path: '/build/reader.xpi', stores: ['firefox'], listing_path: '/repo/AMO.md' }
 		await expect(
-			tool.execute({ ...args, allow_new_addon: true }, { reportProgress: vi.fn() }),
-		).rejects.toThrow(/needs addon_id/)
-		await tool.execute({ ...args, allow_new_addon: true, addon_id: guid }, { reportProgress: vi.fn() })
-		expect(vi.mocked(publishArtifact).mock.calls[0][0]).toMatchObject({
-			addonId: guid,
-			firefoxListing: { allowCreate: true },
-		})
+			tool.execute({ ...args, allow_new_addon: true, addon_id: guid }, { reportProgress: vi.fn() }),
+		).rejects.toThrow(/project_id/)
+		expect(publishArtifact).not.toHaveBeenCalled()
 		expect(storeCredentialsFor(guid).firefox?.addonGuid).toBe(guid)
 		process.env.FIREFOX_ADDON_GUID = 'other@reader.dev'
 		expect(() => storeCredentialsFor(guid)).toThrow(/differs from FIREFOX_ADDON_GUID/)
@@ -349,7 +346,12 @@ describe('publish_extension with an AMO listing', () => {
 		const tool = toolsWith({}, ['publish']).publish_extension
 		await expect(
 			tool.execute(
-				{ artifact_path: '/build/reader.xpi', screenshots_dir: '/repo/screenshots' },
+				{
+					project_id: projectId,
+					stores: ['firefox'],
+					artifact_path: '/build/reader.xpi',
+					screenshots_dir: '/repo/screenshots',
+				},
 				{ reportProgress: vi.fn() },
 			),
 		).rejects.toThrow(/screenshots_dir needs listing_path/)

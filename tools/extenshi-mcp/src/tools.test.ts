@@ -118,6 +118,7 @@ const READ_TOOLS = [
 	'propose_decision',
 	'set_store_listing',
 	'get_project_workspace',
+	'get_browser_matrix',
 	'get_release_readiness',
 	'connection_diagnostics',
 	'diff_project_state',
@@ -156,6 +157,7 @@ const READ_TOOLS = [
 	'rollback_license_terms',
 	'list_uninstall_forms',
 	'get_uninstall_form',
+	'create_uninstall_form',
 	'update_uninstall_form',
 	'get_uninstall_offer',
 	'update_uninstall_offer',
@@ -163,6 +165,7 @@ const READ_TOOLS = [
 	'list_uninstall_responses',
 	'list_feedback_forms',
 	'get_feedback_form',
+	'create_feedback_form',
 	'update_feedback_form',
 	'preview_feedback_form',
 	'list_feedback_responses',
@@ -362,6 +365,26 @@ function readToolsWith(stubBff: Partial<Bff>, auth?: McpAuth): Record<string, an
 	return tools
 }
 
+describe('get_project_scaffold', () => {
+	it('keeps the owner read scoped to the original project and browser while previewing locally', async () => {
+		const raw = {
+			browser: 'chrome',
+			templates: ['content'],
+			files: [
+				{ path: 'manifest.json', content: '{"manifest_version":3}', encoding: 'utf-8', role: 'package' },
+			],
+		}
+		const getMyProjectScaffold = vi.fn(async () => raw)
+		const tool = readToolsWith({ getMyProjectScaffold }).get_project_scaffold
+		const input = { projectId: 'p', browser: 'chrome' }
+		expect(JSON.parse(await tool.execute(input, {}))).toEqual(raw)
+		const preview = JSON.parse(await tool.execute({ ...input, framework: 'vanilla', preview: true }, {}))
+		expect(preview.files[0]).not.toHaveProperty('content')
+		expect(getMyProjectScaffold).toHaveBeenLastCalledWith(input)
+		await expect(tool.execute({ ...input, task: 'ai-assistant' }, {})).rejects.toThrow(/sidepanel/)
+	})
+})
+
 describe('get_credit_balance execute', () => {
 	it('returns every pool from the FREE balance endpoint verbatim', async () => {
 		const balance = {
@@ -420,6 +443,12 @@ describe('server-side translation gaps are visible without knowing the per-surfa
 	)
 	const description = (name: string) => tools.find((t) => t.name === name)?.description ?? ''
 
+	it('reads the observed CI matrix using only project identity', async () => {
+		const getBrowserMatrix = vi.fn().mockResolvedValue({ browsers: [] })
+		const tool = readToolsWith({ getBrowserMatrix } as never).get_browser_matrix
+		expect(JSON.parse(await tool.execute({ projectId: 'p' }, {}))).toEqual({ browsers: [] })
+		expect(getBrowserMatrix).toHaveBeenCalledWith({ projectId: 'p' })
+	})
 	it('get_project_state documents the aggregated `localization` block and its fix tools', () => {
 		expect(description('get_project_state')).toContain('`localization`')
 		expect(description('get_project_state')).toContain('fixWith {read, write, args}')
@@ -437,7 +466,9 @@ describe('server-side translation gaps are visible without knowing the per-surfa
 		'publish_privacy_policy',
 		'publish_landing_page',
 		'publish_install_instructions',
+		'create_uninstall_form',
 		'update_uninstall_form',
+		'create_feedback_form',
 		'update_feedback_form',
 		'request_license_terms_publication',
 	])('%s documents its followUps', (name) => {
@@ -852,6 +883,9 @@ describe('directory tool annotations', () => {
 			'request_license_terms_publication',
 			'publish_license_terms',
 			'rollback_license_terms',
+			// Creates an uninstall survey or a feedback form under the Dojo limit (hosted.write).
+			'create_uninstall_form',
+			'create_feedback_form',
 			// Edits an existing uninstall survey (hosted.write); its URL and responses stay.
 			'update_uninstall_form',
 			// The survey's discounted offer (pay.write): a proposal on the connector, like a price.
@@ -1017,6 +1051,8 @@ describe('instrument — per-call attribution from the session', () => {
 	}
 
 	const remote = { userId: 'usr_42', sessionId: 'obsolete-auth-id', email: 'someone@example.com' }
+	/** The shape a server that keeps sessions issues; the only one reported. */
+	const CONNECTION = '0b6f7c1e-4a53-4d0e-9c27-5f1a8e3d9b42'
 
 	it.each(['success', 'failure'])(
 		'drops a pending %s after the session analytics guard closes',
@@ -1031,7 +1067,7 @@ describe('instrument — per-call attribution from the session', () => {
 			bindSessionTelemetryGuard(auth, () => allowed)
 			const pending = getReviewsToolResolving(result).execute(
 				{ extension_id: 1, limit: 20 },
-				{ session: auth, sessionId: 'conn-abc' },
+				{ session: auth, sessionId: CONNECTION },
 			)
 			allowed = false
 			complete()
@@ -1045,12 +1081,12 @@ describe('instrument — per-call attribution from the session', () => {
 
 	it('reports the account id as the distinct_id and threads the connection', async () => {
 		const tool = getReviewsToolResolving()
-		await tool.execute({ extension_id: 1, limit: 20 }, { session: remote, sessionId: 'conn-abc' })
+		await tool.execute({ extension_id: 1, limit: 20 }, { session: remote, sessionId: CONNECTION })
 
 		for (const event of ['mcp_tool_called', 'mcp_tool_succeeded']) {
 			expect(captureEvent).toHaveBeenCalledWith(
 				event,
-				expect.objectContaining({ tool: 'get_reviews', mcp_session_id: 'conn-abc' }),
+				expect.objectContaining({ tool: 'get_reviews', mcp_session_id: CONNECTION }),
 				'usr_42',
 			)
 		}
@@ -1071,9 +1107,27 @@ describe('instrument — per-call attribution from the session', () => {
 		expect(captureError).not.toHaveBeenCalled()
 	})
 
+	// A stateless server cannot check the ID: FastMCP hands it whatever the
+	// caller put in Mcp-Session-Id. Anything the server would not have issued
+	// stays out of analytics.
+	it.each(['caller-chosen text', 'someone@example.com', `${CONNECTION} and more`])(
+		'does not report a session ID the server could not have issued: %s',
+		async (sessionId) => {
+			const tool = getReviewsToolResolving()
+			await tool.execute({ extension_id: 1, limit: 20 }, { session: remote, sessionId })
+
+			expect(captureEvent).toHaveBeenCalledTimes(2)
+			for (const [, properties, distinctId] of (captureEvent as unknown as { mock: { calls: unknown[][] } })
+				.mock.calls) {
+				expect(properties).toEqual(expect.not.objectContaining({ mcp_session_id: expect.anything() }))
+				expect(distinctId).toBe('usr_42')
+			}
+		},
+	)
+
 	it('never reports the email — it stays in our own database', async () => {
 		const tool = getReviewsToolResolving()
-		await tool.execute({ extension_id: 1, limit: 20 }, { session: remote, sessionId: 'conn-abc' })
+		await tool.execute({ extension_id: 1, limit: 20 }, { session: remote, sessionId: CONNECTION })
 
 		const everything = JSON.stringify((captureEvent as unknown as { mock: { calls: unknown[] } }).mock.calls)
 		expect(everything).not.toContain('someone@example.com')
@@ -1082,12 +1136,12 @@ describe('instrument — per-call attribution from the session', () => {
 	it('carries the attribution onto failures too', async () => {
 		const tool = getReviewsToolRejecting(new TypeError('x.map is not a function'))
 		await expect(
-			tool.execute({ extension_id: 1, limit: 20 }, { session: remote, sessionId: 'conn-abc' }),
+			tool.execute({ extension_id: 1, limit: 20 }, { session: remote, sessionId: CONNECTION }),
 		).rejects.toBeInstanceOf(UserError)
 
 		expect(captureEvent).toHaveBeenCalledWith(
 			'mcp_tool_failed',
-			expect.objectContaining({ tool: 'get_reviews', mcp_session_id: 'conn-abc' }),
+			expect.objectContaining({ tool: 'get_reviews', mcp_session_id: CONNECTION }),
 			'usr_42',
 		)
 		expect(captureError).toHaveBeenCalledWith(expect.any(Error), { tool: 'get_reviews' }, 'usr_42')
@@ -1698,6 +1752,35 @@ describe('hosted landing page tools', () => {
 		)
 	})
 
+	it('creating a survey or a feedback form passes through, with the same field rules as an update', async () => {
+		const idempotencyKey = '66666666-6666-4666-8666-666666666666'
+		const createUninstallForm = vi.fn(async () => ({ dryRun: false, created: true }))
+		const createFeedbackForm = vi.fn(async () => ({ dryRun: false, created: true }))
+		const tools = toolsWith({ createUninstallForm, createFeedbackForm })
+
+		const survey = { projectId, config: { reasons: ['too_buggy'], askComment: false }, idempotencyKey }
+		expect(JSON.parse(await tools.create_uninstall_form.execute(survey, {}))).toEqual({
+			dryRun: false,
+			created: true,
+		})
+		expect(createUninstallForm).toHaveBeenCalledWith(survey)
+		const form = { projectId, name: 'Popup form', config: { categories: ['bug'] }, dryRun: true }
+		await tools.create_feedback_form.execute(form, {})
+		expect(createFeedbackForm).toHaveBeenCalledWith(form)
+
+		// Only the project is required; the name is a parameter of its own, not a config field.
+		expect(tools.create_uninstall_form.parameters.safeParse({ projectId }).success).toBe(true)
+		expect(tools.create_feedback_form.parameters.safeParse({ projectId }).success).toBe(true)
+		for (const bad of [{ name: 'x' }, { reasons: [] }, { categories: ['bug'] }, { publicCode: 'aaaaaaaaa' }])
+			expect(tools.create_uninstall_form.parameters.safeParse({ projectId, config: bad }).success).toBe(false)
+		for (const bad of [{ name: 'x' }, { categories: ['praise'] }, { reasons: ['too_buggy'] }])
+			expect(tools.create_feedback_form.parameters.safeParse({ projectId, config: bad }).success).toBe(false)
+		for (const name of ['create_uninstall_form', 'create_feedback_form'] as const) {
+			expect(tools[name].description).toContain('confirmPrivacyChange')
+			expect(tools[name].description).toContain('Requires hosted.write')
+		}
+	})
+
 	it('feedback forms: reads, a partial update and answers pass through; answers come back marked', async () => {
 		const formId = '22222222-2222-4222-8222-222222222222'
 		const listFeedbackForms = vi.fn(async () => ({ forms: [] }))
@@ -1719,6 +1802,10 @@ describe('hosted landing page tools', () => {
 			tools.update_feedback_form.parameters.safeParse({ ...update, patch: { reasons: [] } }).success,
 		).toBe(false)
 		const read = { projectId, formId, source: 'popup', category: 'site_not_working', take: 10 }
+		expect(
+			tools.list_feedback_responses.parameters.safeParse({ ...read, source: 'preview', version: '1.2.3' })
+				.success,
+		).toBe(true)
 		const out = JSON.parse(await tools.list_feedback_responses.execute(read, {}))
 		expect(listFeedbackResponses).toHaveBeenCalledWith(read)
 		expect(typeof out._notice).toBe('string')

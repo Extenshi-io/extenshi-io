@@ -831,7 +831,12 @@ export async function readFileFacts(
 			at('feedbackLinks', fileOf(opens))
 		}
 	}
-	if ('@extenshi/pay' in deps || /\bExtenshiPay\b|extenshi-pay/.test(text)) {
+	// The starter bundles Pay Lite solely for offline mock entitlements.
+	// It cannot prove a pricing decision or an integration with live payments.
+	if (
+		pkg.extenshi?.starter?.subscription !== 'mock' &&
+		('@extenshi/pay' in deps || /\bExtenshiPay\b|extenshi-pay/.test(text))
+	) {
 		features.monetization = true
 		delete modules.monetization
 		done.pay = 'the Extenshi Pay SDK is in the code'
@@ -966,5 +971,106 @@ export async function readFileFacts(
 		fromDojo('zip', prepared)
 	}
 
+	const inputs = found ? await readInputs(found) : undefined
+	if (inputs) facts.inputs = inputs
 	return facts
+}
+
+/** Files the extension is built of, by extension; images and docs are not what a scan or a screenshot is stale against. */
+const INPUT_FILE_TYPES = new Set([
+	'.js',
+	'.mjs',
+	'.cjs',
+	'.ts',
+	'.tsx',
+	'.jsx',
+	'.html',
+	'.htm',
+	'.css',
+	'.json',
+	'.vue',
+	'.svelte',
+	'.wasm',
+])
+/** Folders next to the manifest that are not the extension: dependencies, build output, store material, tests. */
+const INPUT_SKIP_DIRS = new Set([
+	'node_modules',
+	'dist',
+	'build',
+	'out',
+	'coverage',
+	'store',
+	'screenshots',
+	'docs',
+	'test',
+	'tests',
+	'__tests__',
+	'e2e',
+])
+const INPUT_SKIP_FILES = new Set(['package-lock.json', 'tsconfig.json', 'screenshots.json', 'scenes.json'])
+const INPUT_FILES_MAX = 4000
+const inputHashes = new Map<string, { mtimeMs: number; size: number; sha: string }>()
+
+/**
+ * Fingerprints of what steps are made from (plan phase 2h; contracts
+ * BuildInputKind). `extension`: every source file under the manifest's folder,
+ * by path and content; a file is read again only when its size or time moved.
+ * `access`: what the manifest asks for. Undefined when the folder cannot be
+ * read or is too big to watch, so nothing is flagged on a guess.
+ */
+export async function readInputs(found: {
+	file: string
+	manifest: Json
+}): Promise<{ extension?: string; access: string } | undefined> {
+	const short = (hash: ReturnType<typeof createHash>) => hash.digest('hex').slice(0, 32)
+	const manifest = found.manifest
+	const access = short(
+		createHash('sha256').update(
+			JSON.stringify([
+				manifest.permissions ?? [],
+				manifest.optional_permissions ?? [],
+				manifest.host_permissions ?? [],
+				manifest.optional_host_permissions ?? [],
+				(Array.isArray(manifest.content_scripts) ? manifest.content_scripts : []).map(
+					(script: Json) => script?.matches ?? [],
+				),
+				manifest.externally_connectable ?? null,
+			]),
+		),
+	)
+	const root = path.dirname(found.file)
+	const lines: string[] = []
+	let tooMany = false
+	const walk = async (dir: string, depth: number): Promise<void> => {
+		const entries = await readdir(dir, { withFileTypes: true })
+		for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+			if (tooMany || entry.name.startsWith('.')) continue
+			const file = path.join(dir, entry.name)
+			if (entry.isDirectory()) {
+				if (depth < 8 && !INPUT_SKIP_DIRS.has(entry.name)) await walk(file, depth + 1)
+				continue
+			}
+			if (!entry.isFile() || INPUT_SKIP_FILES.has(entry.name)) continue
+			if (!INPUT_FILE_TYPES.has(path.extname(entry.name).toLowerCase())) continue
+			if (lines.length >= INPUT_FILES_MAX) {
+				tooMany = true
+				return
+			}
+			const info = await stat(file)
+			const known = inputHashes.get(file)
+			let sha = known && known.mtimeMs === info.mtimeMs && known.size === info.size ? known.sha : undefined
+			if (!sha) {
+				sha = short(createHash('sha256').update(await readFile(file)))
+				inputHashes.set(file, { mtimeMs: info.mtimeMs, size: info.size, sha })
+			}
+			lines.push(`${path.relative(root, file).split(path.sep).join('/')}\0${sha}`)
+		}
+	}
+	try {
+		await walk(root, 0)
+	} catch {
+		return { access }
+	}
+	if (tooMany) return { access }
+	return { extension: short(createHash('sha256').update(lines.join('\n'))), access }
 }
